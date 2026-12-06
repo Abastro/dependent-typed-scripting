@@ -153,6 +153,8 @@ command Tar = "tar"
 
 ## Not yet decided
 
+- How `out` moves a handle to the caller. A function that creates a handle
+  and returns it needs this, and the rule as stated forbids it.
 - Whether a block may opt in to releasing some handles automatically at `out`.
 - How signals are delivered while a handle is held.
 - Whether evidence fields can be found automatically when omitted.
