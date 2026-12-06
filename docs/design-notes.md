@@ -21,6 +21,9 @@ one of three named modes (solved, tested, assumed), each recorded as an axiom
 in a ledger, and a policy per module states which axioms are acceptable.
 Evidence about data that arrives at runtime is not an axiom at all: a checker
 constructs it, and the possibility that the checker rejects is an effect.
+Handles on the outside world are linear, and a block that holds them has two
+exits, one that requires everything to be consumed and one that abandons
+what is held.
 
 We found no system that combines these parts, but each part has a precedent
 (PA §1), so this is a recombination and should be judged as one. The cost is a
@@ -210,26 +213,80 @@ in treating world facts as never being evidence (PA §6).
   supported on this filesystem" case and a residual case, because real
   behaviour varies by platform.
 - A held handle is a linear value, and invariants attach to it, limited to
-  what a descriptor keeps stable. What the script holds after an operation is
-  computed from the outcome, as in Idris's resource protocols (PA §6).
+  what a descriptor keeps stable. An operation either borrows a handle and
+  leaves it held, or consumes it. The result of an operation is a sum whose
+  branches carry the handles that still exist; a result type computed from the
+  outcome, as in Idris's resource protocols (PA §6), is needed only when a
+  handle stays held and changes state in place.
 - **No abort while a linear handle is held.** Linear code cannot be unwound
   safely, so the failure of a world operation is always a value, never the
   abort effect. Idris 2 ships this structure (PA §6).
 - Writing has two levels, observer-atomic and durable, and the library says
   which each operation gives. Replace, create-only and swap are distinct
   operations. Closing a written handle returns a result.
-- A script may rest on a fact about its surroundings, such as "nothing else
-  writes to this private directory". That is an assumed axiom with a name, so
-  it shows in the ledger.
+- Some handles are backed by the operating system, such as a file descriptor.
+  Others only model the state of another program, such as a git tag that has
+  been created and not yet pushed. A modelled handle is a promise that rests
+  on a command declaration, and the two kinds should be distinguishable.
 
 World failure and parser rejection are thus different mechanisms: the first is
 data that travels with the resource, the second is the abort effect.
+
+### Leaving a block that holds handles
+
+Handling every failure by hand means releasing every held handle in every
+failure branch, which the first sketch showed to be most of a script. So a
+handle type declares an **abandon** action, and a block has two exits:
+
+- `out` ends the block normally. It is a type error if a handle acquired in
+  the block is still held, so the success path stays linear: a staged file
+  must be explicitly published.
+- `fail` ends the block with a failure. It runs the abandon action of every
+  handle the block still holds, most recently acquired first, attempts all of
+  them, and puts their failures in the result beside the cause.
+
+`fail` is a jump to the lexically enclosing block, not an exception. It may
+appear only directly in the block, so the set of handles to abandon is known
+at each exit. The intended reading is that both exits are surface syntax: a
+block expands into a program with only sequencing, sums and linear values, in
+which each `fail` has become explicit abandon calls. Expanding the first
+sketch by hand bears this out for one script
+([expansion](sketches/01-rotate-backups-expansion.md)).
+
+Each part has a precedent, but no system read combines a checked must-consume
+success path with a declared, fallible abandon on failure
+([survey](research/linear-resources-and-early-exit.md)). The one calculus with
+automatic destructors assumes they cannot fail. The soundness of this form is
+therefore an argument of ours and is not proved; see the risks.
+
+Abandon also expresses compensation: a pending local change is a handle whose
+abandon action undoes it. That covers only the weakest rung of the ladder for
+partial failure, discussed under risks.
+
+### What the script knows about its surroundings
+
+A proof can only be about values the script holds. A script that checks its
+surroundings before acting therefore reads them into a snapshot, and its
+proofs are about the snapshot: "the status list I read was empty", not "the
+tree is clean". This is no stronger than the check a shell script makes. What
+it adds is that the act phase must be written against the snapshot's values,
+which in the second sketch forced the release tag onto the commit that was
+checked instead of wherever `HEAD` had moved to.
+
+A script may also depend on something it cannot check, such as "nothing else
+writes to this directory". That is not a proposition, because the state of
+the world is not a term. It is declared on a region and listed in the ledger
+as a context assumption, without being usable as evidence.
 
 ### Validate, then act
 
 The rules above give a script a natural shape. First it parses everything it
 needs, which may abort. Then it acquires handles and acts, where nothing can
-abort and every failure is a value it must handle. The policy "every abort
+abort and every failure is a value it must handle. Parsing is not confined to
+the first phase: a checker is a total function, so the act phase can apply
+one to something it has just read and treat rejection as data. Only lifting a
+checker into abort is ruled out there. The parse phase may read the world,
+including running commands declared as queries, but holds no handles. The policy "every abort
 precedes the first destructive effect" is mostly enforced by that structure,
 since acting means holding handles. It guarantees only that the script does
 not stop halfway because its own inputs were bad. It says nothing about
@@ -243,6 +300,16 @@ each exit code means. Output is parsed against the declared type. The
 declaration is an assumed axiom carrying its source and the tool version it
 was written for, and it can be promoted to tested by running the command and
 comparing.
+
+Each entry also has an effect class. A `query` is declared not to change
+anything, which is what allows it in the parse phase. This is one more
+unverified claim per entry, and a wrong one breaks the promise that nothing
+changes before the act phase.
+
+Exit codes carry less than hoped. Many tools use one code for every failure
+and give the reason only in error text, and a declaration that parsed that
+text would be a much more fragile assumption. Scripts should expect coarse
+failure cases from commands.
 
 A command with no declaration is still usable: its output is bytes and its
 exit code a number, and nothing is assumed. Machine-readable output modes are
@@ -268,28 +335,18 @@ Existing refinement libraries carry per-field evidence across a decode. The
 new part here is evidence that relates fields to each other, as the mechanism
 of the language and not a library (PA §5).
 
-### Example
+### Examples
 
-Illustrative only; no syntax is decided.
-
-```
-deploy : (target : Host) -> (cfg : Config) -> {port cfg < 65536} -> Act Outcome
-
-main = do
-  cfg  <- parse Config (readFile "deploy.cfg")   -- may abort
-  host <- parse Host (arg 0)                     -- may abort
-  act (deploy host cfg)                          -- cannot abort; failures are in Outcome
-```
-
-The `port` obligation is met by evidence the `Config` parser constructed, so
-it adds nothing to the ledger. The ledger of `main` holds the assumed
-declarations of the commands `deploy` runs, and whatever the `Config`
-checker's soundness proof rests on.
+The notation is in [syntax-sketch.md](syntax-sketch.md). Two scripts are
+written out in it, each with what the rules bought and where they pinched:
+[rotating backups](sketches/01-rotate-backups.md) and
+[a release driven by git](sketches/02-git-release.md). Neither is
+machine-checked.
 
 ### What is fixed and what is not
 
 Hard to change once built: the seam rule, keeping the ledger outside the
-types, and separating abort from world failure, because the policy language
+types, separating abort from world failure, and the two exits of a block, because the policy language
 and the standard library are defined in terms of all three. Easy to change:
 the set of modes, the policy syntax, what a ledger entry records, and which
 commands have declarations.
@@ -345,15 +402,25 @@ imprecision.
 - **Explicit transport under axioms.** If common scripts need many manual
   transports, the erased-axiom rule is too costly. Settled by sketching real
   scripts.
+- **The handle form is unproved.** The claim is that every block the surface
+  rules accept expands to a well-typed linear program. One script has been
+  expanded by hand. Loops that acquire handles, nested blocks, handles stored
+  in data and borrowing through function arguments are untested. Settled
+  first by an executable model with randomly generated blocks, then by a
+  mechanised proof of the expansion.
 - **Partial failure.** The literature suggests a ladder: stage and publish
   atomically, then idempotent roll-forward, then compensation only where
-  neither applies (PA §6). Whether the types should track any of this, for
-  example a first-class plan value, is undecided. Settled by sketching three
-  real scripts with and without it.
-- **Is the phase structure too rigid?** Scripts that must interleave parsing
-  with actions, such as reading one command's output to decide the next, need
-  aborts after effects. A policy can allow it per region; whether that is
-  enough needs the same sketches.
+  neither applies (PA §6). The handle form gives staging for system-backed
+  handles and compensation for modelled ones. It gives nothing for
+  roll-forward, and compensation does not survive a killed process, as the
+  second sketch shows. The form may tempt authors toward compensation where
+  an operation that tolerates being repeated would be better. Whether the
+  library or the types should favour roll-forward is open.
+- **Interruption.** A signal can arrive while a handle is held. The survey
+  suggests holding signals back and delivering them as data at operations
+  that can be interrupted. Not designed.
+- **Command declarations claim more than output formats.** Effect classes and
+  modelled handles both rest on the declaration. See the first risk above.
 - **Cost of type checking.** Totality does not bound cost. A resource bound on
   normalization may still be needed.
 - **Erasure scheme.** Quantities in the manner of Idris 2 would serve both
