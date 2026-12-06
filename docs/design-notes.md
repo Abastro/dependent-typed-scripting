@@ -424,8 +424,11 @@ imprecision.
   handles and compensation for modelled ones. It gives nothing for
   roll-forward, and compensation does not survive a killed process, as the
   second sketch shows. The form may tempt authors toward compensation where
-  an operation that tolerates being repeated would be better. Whether the
-  library or the types should favour roll-forward is open.
+  an operation that tolerates being repeated would be better. A proposal for
+  roll-forward, not yet adopted, is in [rerun-safety.md](rerun-safety.md): a
+  region is marked as safe to rerun, and the mark is assumed, tested, or
+  derived from what its commands read and write. It would bring part of
+  "behaviour when the process is killed" into scope.
 - **Interruption.** A signal can arrive while a handle is held. The survey
   suggests holding signals back and delivering them as data at operations
   that can be interrupted. Not designed.
@@ -450,7 +453,9 @@ imprecision.
 ## Prior art
 
 See [research/prior-art.md](research/prior-art.md) for the literature search, with citations and
-a list of what remains unread.
+a list of what remains unread. Two narrower surveys followed it:
+[research/linear-resources-and-early-exit.md](research/linear-resources-and-early-exit.md)
+and [research/idempotence.md](research/idempotence.md).
 
 The nearest implemented precedents for the ledger and policy are
 SPARK/GNATprove with explicit assumptions, Verus `--no-cheating` with trusted

@@ -207,3 +207,24 @@ handle inside the library, so the rule needs an exact statement.
 - State exactly which world reads are allowed in `Parse` (pinch 7).
 
 None of these has been applied to the note yet.
+
+## Rerunning this script
+
+Later work ([rerun-safety.md](../rerun-safety.md)) asked what happens when
+this script is killed and started again.
+
+As written it is harmless and stuck. Killed after the publish and before the
+removals, the rerun fails at `Stage.publish`, because `CreateOnly` refuses
+the name that already exists. Nothing is lost, and the old backups are never
+removed until the next day.
+
+The obvious repair, publishing with a mode that replaces, is worse. The rerun
+lists the directory, counts today's backup among the existing ones, and so
+dooms one backup more than it should. With `keep = 1` it dooms today's own
+backup, publishes it again, and then removes it. The model reproduces this.
+The repair that works is to leave today's name out of the list given to
+`doomed`.
+
+The script also reads the clock, so a rerun after midnight is a different
+script run. The proposal's footprint rule rejects that outright, and its
+plan route would take `today` as an input.

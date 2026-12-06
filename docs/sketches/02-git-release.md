@@ -215,6 +215,11 @@ survive a kill, where the handle does not. The handle form encodes
 compensation neatly, and that may tempt authors toward it where roll-forward
 is better.
 
+Later work ([rerun-safety.md](../rerun-safety.md)) tried this in a model. An
+`ensureTag` alone does not make the script safe to rerun: after a kill, the
+`newer` check in the parse phase fails on the tag the first run left. The
+check has to admit this version at this commit as already done.
+
 **5. A handle that is not backed by the system is a promise, not a fact.**
 `LocalTag` is linear in the script, but nothing stops another process from
 deleting or moving the tag. Its meaning rests entirely on the `Git`

@@ -170,3 +170,6 @@ command Tar = "tar"
 - The syntax of policies beyond the single form above.
 - How a declaration states an output type that depends on its flags, beyond
   listing one entry per supported combination.
+- Whether command entries state what they read and write, and whether a
+  block can be marked `rerunnable`. Both are proposed in
+  [rerun-safety.md](rerun-safety.md).
