@@ -1,7 +1,10 @@
 # Design direction: a ledger of discharge modes
 
 Status: design study. Nothing is implemented or prototyped, so every claim
-below about how the design behaves is an expectation, not a result.
+below about how the design behaves is an expectation, not a result. Claims
+about other systems rest on [prior-art.md](prior-art.md), cited here by
+section as "PA §n"; that report says which sources were read and which were
+not.
 
 Reader: the project author, and anyone joining later who was not in the
 discussion. The decision is whether to take this direction as the basis of the
@@ -10,13 +13,20 @@ study. It is cheap to reverse: no code depends on it yet.
 ## Summary
 
 Shell scripts fail in ways a type checker could catch, but the languages that
-could catch them demand full proof or give no account of what was left
-unproved. The proposal is a dependently typed scripting language in which every
-proof obligation is discharged in one named mode (proved, solved, parsed,
-tested or assumed), each non-proof is recorded as an axiom, and a policy per
-module states which axioms are acceptable. The cost is a new language with a
-dependent core, an effect discipline and hand-written declarations for external
-commands, and scripts that are longer than their shell equivalents.
+could catch them either demand full proof or keep no graded account of what
+was left unproved. The proposal is a dependently typed scripting language with
+two fragments, a total one for types, proofs and configuration and an
+effectful one for scripts. An obligation that is not proved is discharged in
+one of three named modes (solved, tested, assumed), each recorded as an axiom
+in a ledger, and a policy per module states which axioms are acceptable.
+Evidence about data that arrives at runtime is not an axiom at all: a checker
+constructs it, and the possibility that the checker rejects is an effect.
+
+We found no system that combines these parts, but each part has a precedent
+(PA §1), so this is a recombination and should be judged as one. The cost is a
+new language with a dependent core, an effect discipline, hand-written
+declarations for external commands, and scripts longer than their shell
+equivalents.
 
 ## Problem
 
@@ -25,15 +35,22 @@ command's output is not what the script assumed, an exit code is ignored, and
 the run stops after it has already changed things. Nothing states in advance
 which of these can happen.
 
+There is some evidence that this is common. A study of 1.35 million Bash
+scripts found ShellCheck findings in most of them, led by unchecked `cd` and
+unquoted substitution, and its sample of Bash-specific bugs clusters around
+quoting, path assumptions, command options and error handling. Analysis of
+Debian maintainer scripts found broken rollback and non-idempotence. For
+configuration, studies of real misconfigurations report that a sizeable share
+are cross-parameter inconsistencies, which a dependent record can state and a
+structural type cannot (PA §4, §5). The limits of this evidence: in the Bash
+sample most real bugs were application logic, and no study read measures the
+damage from partial failure.
+
 Existing tools sit at two ends. Shells and dynamic scripting languages check
 almost nothing before running. Dependently typed languages can state the
-properties, but a script author who cannot or will not prove an obligation has
-only an escape hatch, and the result does not say how much rests on escape
-hatches or of what kind.
-
-There is no evidence for this beyond the author's and the common experience of
-writing shell scripts. No survey of script failures has been done for this
-study.
+properties and can list the axioms a definition rests on, but they do not
+grade those axioms by how the obligation was discharged, and the policies they
+enforce are binary flags (PA §1).
 
 ## Goals
 
@@ -43,187 +60,332 @@ A design meets the goals if:
    script still runs.
 2. For any definition, the tool can list every obligation that was not proved
    and how it was discharged instead.
-3. A module can reject, at check time, definitions whose list violates a stated
-   policy.
-4. Tightening a policy does not require changing type signatures.
+3. A module can reject, at check time, definitions whose list violates a
+   declared policy.
+4. Tightening a policy about soundness does not require changing type
+   signatures.
 5. Type checking is predictable: a failure points at an obligation the author
-   can read, not at a solver timeout.
-6. Configuration is expressible in a subset that always terminates and has no
-   effects.
+   can read, not at a solver timeout, and no solver runs unless asked.
+6. Configuration is expressible in a fragment that always terminates and has
+   no effects.
+7. Adding the script fragment does not change what is provable in the total
+   fragment.
 
 Target uses, in order: shell-style automation, then configuration.
 
 Out of scope: brevity; competing with shells for interactive one-liners;
-proving that operations on the outside world succeed; performance.
-
-## Why facts about the outside world are not evidence
-
-The obvious way to make a script safe is to check the world first (does the
-file exist, is the directory empty) and carry the answer as evidence. This
-fails: other processes change the filesystem between the check and the use, so
-the evidence can be false when it is consumed. The design therefore never
-treats a fact about the outside world as a proposition.
-
-What replaces it:
-
-- An operation is attempted and returns a result. The error type depends on the
-  operation, and a policy may require each case to be handled.
-- A held handle (an open file or directory descriptor) is a value, and
-  invariants attach to it rather than to a path. Linear or quantitative typing
-  ensures it is closed or committed once.
-- The standard library writes through atomic operations by default: exclusive
-  create, and write to a temporary file then rename.
+proving that operations on the outside world succeed; behaviour when the
+process is killed; performance.
 
 ## Design
 
-### Discharge modes
+### Two fragments and the seam between them
 
-Every obligation is discharged in exactly one mode.
+The **total fragment** has no effects and every definition in it terminates.
+Types, proofs, schemas and configurations live here. The **script fragment**
+adds effects: abort, operations on the world, and divergence. A script
+computation is a value of a computation type; it does not run during type
+checking.
 
-| Mode    | Holds if execution continues | Can stop the run |
-|---------|------------------------------|------------------|
-| proved  | yes                          | no               |
-| solved  | yes, if the solver is trusted | no              |
-| parsed  | yes                          | yes              |
-| tested  | not guaranteed               | no               |
-| assumed | not guaranteed               | no               |
+The seam rule: a type may mention only terms of the total fragment. A script
+computation influences a later type in one way, through the variable bound
+when it is sequenced. After `x <- parse ...`, `x` is an ordinary total value
+and later types may depend on it.
 
-The two columns are separate properties. A policy can constrain soundness ("no
-tested or assumed axioms") independently of abort-freedom ("no parsed
-obligations in this region").
+This rule is what keeps the logic intact. The literature on effects in
+dependent type theory shows that letting effectful terms into types forces a
+choice between restricting substitution, restricting dependent elimination, or
+inconsistency, and that the ways around it are heavy (PA §2). Under the seam
+rule the question does not arise, and goal 7 is the property to check. One
+published system shows that goal is achievable even with exceptions built into
+the theory, at a cost in the layer that reasons about failing terms that this
+design avoids by keeping failure in an effect (PA §2).
 
-### Parsed evidence
+Three consequences:
 
-"Parsed" is the only mode that produces evidence at runtime, and it follows the
-rule *parse, don't validate*. There is no boolean check whose result is trusted
-later. A parser takes less-structured input and returns a value whose type
-carries the evidence, or fails. Arguments, environment variables, configuration
-files and command output all enter this way, and the typed interior does not
-recheck them.
+- Divergence is an effect, as in F\*. A function with general recursion is a
+  script computation and cannot be unfolded in a type. What is given up:
+  properties of such a function can only be stated in its return type.
+- Top-level and configuration bindings must be total. An effectful top-level
+  binding would put an unchecked inhabitant into the typing context.
+- An escape hatch that declares a definition total without proof is an
+  assumed axiom. It matters for termination of type checking as well as for
+  soundness, since the definition then reduces in types.
 
-Parser failure is an effect. That makes abort-freedom a checkable property of a
-region, and lets a policy require that every possible abort precedes the first
-destructive effect. This ordering guarantee covers only data the script owns
-once read. It says nothing about whether the destructive operations themselves
-succeed.
+### Runtime evidence is constructed, not assumed
 
-### The ledger
+Data that arrives at runtime (arguments, environment, file contents, command
+output) enters through a parser, following *parse, don't validate*. A parser
+is built from a checker in the total fragment that either returns the value
+together with evidence or rejects, and it is lifted into the abort effect at
+the point of use. The evidence is therefore a real proof, erased at runtime.
+No axiom is involved.
 
-Each discharge other than "proved" is recorded as an axiom tagged with its
-mode. The ledger of a definition is the set of axioms it depends on,
-transitively, grouped by mode. A policy is a predicate on that set, attached to
-a module or region.
+The checker need not decide the proposition in both directions. It must only
+be sound when it accepts, as in the Idris 2 refinement library that is the
+nearest precedent for this (PA §5). Its soundness is itself an obligation,
+proved once or discharged in another mode like any other. Parsing is eager and
+complete: nothing is left unchecked behind laziness.
+
+An earlier version of this note listed "parsed" as a discharge mode beside the
+others. It is better described as above, which makes the two properties the
+design tracks cleanly separate:
+
+- **Soundness** is about axioms and is recorded in the ledger.
+- **Abort-freedom** is about the abort effect and appears in types.
+
+### Discharge modes and the ledger
+
+An obligation is either proved or discharged by an axiom in one of three
+modes. The author chooses the mode explicitly at the obligation; nothing is
+deferred automatically.
+
+| Mode    | What stands behind it | Ledger entry records |
+|---------|-----------------------|----------------------|
+| solved  | An SMT solver's answer, not checked by the kernel | solver and version |
+| tested  | The proposition's own checker passed on generated cases | generator, case count, seed |
+| assumed | The author's word | a reason, and for declarations their source |
+
+If a solver's answer is reconstructed into a proof the kernel checks, the
+obligation is proved and has no entry. A solver that fails to answer leaves
+the obligation undischarged; that is not a type error with a solver trace, and
+the author picks another route. Requiring reconstruction everywhere is not
+realistic, since current reconstruction covers only part of what solvers prove
+(PA §3).
+
+A tested entry must be derived from the proposition's checker. A claim that
+cannot be tested that way is assumed. Lean's `plausible` tactic already closes
+a goal after passing tests; what this design adds is recording it as its own
+category with its parameters (PA §1, §3).
+
+The **ledger** of a definition is the set of axioms it reaches, transitively,
+grouped by mode. It is a set, not a score: the logic gives no way to combine
+confidence values. The mode vocabulary is closed, and every form that
+introduces an axiom goes through it, so a custom "admit" cannot hide from the
+ledger. Ledgers are summarised in module interfaces, so the transitive set is
+available without loading the bodies of imports.
+
+A **policy** is a declared predicate on that set, attached to a module or a
+region. It constrains the axioms that the module's own definitions reach, so
+unsound code in an import is caught where it is used. Examples: "no tested or
+assumed axioms", "assumed axioms only for command declarations".
 
 The ledger is kept outside the types. The alternative, a modality such as
 `Checked P` distinct from `P`, would put the mode in every signature that
-mentions the property, so tightening a policy would mean rewriting signatures.
-That breaks goal 4. What the ledger gives up is that a function cannot demand,
-in its own type, that an argument's evidence was proved; only a policy can.
+mentions the property, which breaks goal 4. What the ledger gives up is that a
+function cannot demand in its own type that an argument's evidence was proved;
+only a policy can.
+
+### Where axioms may appear
+
+Axioms have no computational content, so a term that depends on one can get
+stuck. The published objection to building on axioms is exactly this (PA §2).
+The design answers it in two parts.
+
+At runtime, propositions live in an erased, proof-irrelevant sort. Evidence is
+never inspected when a script runs, so an axiom cannot block execution.
+
+During type checking, a type that depends on an axiom-backed equation does not
+reduce through it, and the author must transport explicitly. This is a real
+cost and is accepted.
+
+One consequence needs stating plainly. If a solved, tested or assumed axiom is
+false, the damage is not limited to the property being untrue: transport along
+a false equation between types can make a value be used at the wrong type. The
+proposal is that the runtime keeps enough tagging for this to surface as a
+defined internal error, not undefined behaviour. That is affordable in an
+interpreted scripting language and would not be in a compiled systems
+language.
+
+### The outside world
+
+Other processes change the filesystem at any time, so a check made now says
+nothing reliable about a later use. This is the standard position of secure
+coding standards, POSIX and the documentation of several languages; the design
+follows their primary mitigation, and is slightly stricter than some of them
+in treating world facts as never being evidence (PA §6).
+
+- An operation is attempted and returns its outcome as data. The error type is
+  indexed by the operation and its options, with a retry case, a "not
+  supported on this filesystem" case and a residual case, because real
+  behaviour varies by platform.
+- A held handle is a linear value, and invariants attach to it, limited to
+  what a descriptor keeps stable. What the script holds after an operation is
+  computed from the outcome, as in Idris's resource protocols (PA §6).
+- **No abort while a linear handle is held.** Linear code cannot be unwound
+  safely, so the failure of a world operation is always a value, never the
+  abort effect. Idris 2 ships this structure (PA §6).
+- Writing has two levels, observer-atomic and durable, and the library says
+  which each operation gives. Replace, create-only and swap are distinct
+  operations. Closing a written handle returns a result.
+- A script may rest on a fact about its surroundings, such as "nothing else
+  writes to this private directory". That is an assumed axiom with a name, so
+  it shows in the ledger.
+
+World failure and parser rejection are thus different mechanisms: the first is
+data that travels with the resource, the second is the abort effect.
+
+### Validate, then act
+
+The rules above give a script a natural shape. First it parses everything it
+needs, which may abort. Then it acquires handles and acts, where nothing can
+abort and every failure is a value it must handle. The policy "every abort
+precedes the first destructive effect" is mostly enforced by that structure,
+since acting means holding handles. It guarantees only that the script does
+not stop halfway because its own inputs were bad. It says nothing about
+whether the actions succeed.
 
 ### External commands
 
-A command such as `git` gets a declared interface: which flags exist, how the
-output type depends on the flags, what each exit code means. Its output is
-parsed. The declaration itself is an axiom of mode "assumed", so the ledger
-shows how much of a script rests on declarations nobody verified.
+A command such as `git` gets a declared interface: which flags exist, the
+output type for each combination of flags the declaration covers, and what
+each exit code means. Output is parsed against the declared type. The
+declaration is an assumed axiom carrying its source and the tool version it
+was written for, and it can be promoted to tested by running the command and
+comparing.
+
+A command with no declaration is still usable: its output is bytes and its
+exit code a number, and nothing is assumed. Machine-readable output modes are
+preferred where a tool has them.
+
+PowerShell and the `usage` specification format already declare
+flag-dependent output types, but neither checks the consumer against them or
+reports the declaration as an assumption (PA §4). Hand-written command
+specifications in current research cover about 60 to 70 commands, and two
+earlier attempts at static per-command typing were abandoned (PA §4). This is
+the design's largest practical risk.
 
 ### Configuration
 
-A configuration is a term in the total, effect-free fragment. Its schema is a
-dependent record type, so a script that loads it receives the evidence with the
-data.
+A configuration is a term of the total fragment, and its schema is a dependent
+record type. There are two cases. A configuration written in the language is
+type-checked, and its obligations are discharged like any others. One that
+arrives as external data, such as JSON, is parsed against the schema, which
+constructs the evidence. In both cases the consuming script receives the
+evidence with the data and does not recheck.
+
+Existing refinement libraries carry per-field evidence across a decode. The
+new part here is evidence that relates fields to each other, as the mechanism
+of the language and not a library (PA §5).
 
 ### Example
 
 Illustrative only; no syntax is decided.
 
 ```
-deploy : (target : Host) -> (cfg : Config) -> {port cfg < 65536} -> Script Unit
+deploy : (target : Host) -> (cfg : Config) -> {port cfg < 65536} -> Act Outcome
 
 main = do
-  cfg  <- parse Config (readFile "deploy.cfg")   -- parsed: may abort here
-  host <- parse Host (arg 0)                     -- parsed: may abort here
-  deploy host cfg                                -- obligation met by the Config parser
+  cfg  <- parse Config (readFile "deploy.cfg")   -- may abort
+  host <- parse Host (arg 0)                     -- may abort
+  act (deploy host cfg)                          -- cannot abort; failures are in Outcome
 ```
 
-Ledger of `main`: two parsed axioms, plus the assumed declarations of whatever
-commands `deploy` runs. Under the policy "aborts precede destructive effects",
-`main` checks only if both parsers run before `deploy`'s first write.
+The `port` obligation is met by evidence the `Config` parser constructed, so
+it adds nothing to the ledger. The ledger of `main` holds the assumed
+declarations of the commands `deploy` runs, and whatever the `Config`
+checker's soundness proof rests on.
 
 ### What is fixed and what is not
 
-Hard to change once built: keeping the ledger outside the types, and modelling
-parser failure as an effect, because the policy language is defined in terms of
-both. Easy to change: the set of modes, the policy syntax, the standard
-library, and which commands have declarations.
+Hard to change once built: the seam rule, keeping the ledger outside the
+types, and separating abort from world failure, because the policy language
+and the standard library are defined in terms of all three. Easy to change:
+the set of modes, the policy syntax, what a ledger entry records, and which
+commands have declarations.
 
 ## Alternatives
 
 **Do nothing: use an existing dependently typed language for scripts.** Lean 4
-and Idris 2 can run scripts, and Lean reports which axioms a definition uses,
-which covers part of goal 2. They lack a parsed mode tied to an effect, modes
-finer than "axiom", and policies checked per module, so goals 1 and 3 are met
-only by convention. This is the strongest alternative, and a library or
-front-end on one of them may be the right way to build the proposal rather than
-a rival to it.
+and Idris 2 can run scripts and Lean lists the axioms a definition uses. They
+lack graded modes and a declared policy, so goals 2 and 3 are met only in
+part or by convention. This is the strongest alternative, and a library or
+front-end on one of them may be the right way to build the proposal.
+
+**Analyse existing shell scripts.** Recent work checks unmodified POSIX shell
+against per-command specifications and finds most bugs in its benchmarks
+(PA §4). It needs no new language, which matters given how much shell exists.
+It cannot let an author state a property of their own and choose how it is
+discharged, and it does not report how much of a verdict rests on its
+specifications.
 
 **Gradual dependent types.** An unknown type is allowed anywhere and missing
 evidence becomes a runtime cast. This meets goal 1 with the least annotation.
-It loses on goal 2, because imprecision spreads through inference instead of
-sitting at named obligations, and on goal 5: the published results show that
-normalization, full graduality and conservativity over the underlying theory
-cannot all hold together.
+A gradual dependent theory cannot keep normalization, graduality and
+conservativity together (PA §2), which bears on goal 5. Deferral is chosen by
+the checker, not the author, and although one system warns at each deferred
+equality, none read keeps an inventory or checks a policy.
 
-**Refinement types with an SMT solver only.** Light annotations and much
-automation. Fails goal 5: failures surface as solver timeouts or unhelpful
-counterexamples, and small edits can flip a check. The proposal keeps the
-solver as one mode instead of the foundation.
+**Refinement types with an SMT solver as the foundation.** Light annotations
+and much automation. Solver instability is measured, at a few percent of
+queries in large projects, and users report the solver as an unpredictable
+black box (PA §3). That fails goal 5. The proposal keeps the solver as one
+explicit mode.
 
-**A shell with simple types and a linter.** Cheap and already available.
-Cannot state properties that depend on values, such as an output type that
-depends on a flag, so goal 1 is out of reach.
+**A shell with simple types and a linter.** Cheap and available. It cannot
+check a consumer against an output type that depends on a flag.
 
-Compared with these, the proposal gives up brevity, the maturity and libraries
-of an existing language, and the convenience of inferred imprecision.
+Compared with these, the proposal gives up brevity, the libraries of an
+existing language, compatibility with existing scripts, and inferred
+imprecision.
 
 ## Risks and open questions
 
-- **Command declarations are a large hand-written, unverified surface.** If
-  most of a ledger is assumed declarations, the report says little. Settled by
-  writing declarations for a few real commands and seeing how much they can be
-  checked against actual output by tests.
-- **Failure handling depth.** Either exhaustive error handling only, or tracked
-  compensation so a script can state what the world looks like after failing
-  partway. Settled by sketching three real scripts both ways and comparing what
-  the extra tracking buys.
-- **How the partial and total fragments meet.** Scripts need general recursion;
-  types need terminating computation. Settled by choosing a known scheme and
-  checking the example scripts against it.
-- **Whether type checking may diverge.** Fuel or a termination requirement on
-  type-level terms. Depends on the previous item.
-- **Proof erasure at runtime.** Needed so evidence costs nothing when run.
-  Settled by choosing an erasure scheme with the core calculus.
+- **Command declarations are a large unverified surface.** If most of a ledger
+  is assumed declarations, the report says little. Settled by writing
+  declarations for a few real commands, promoting them to tested, and seeing
+  what remains. Importing specifications that tool authors publish is a
+  possible source.
+- **Jointly inconsistent axioms.** A ledger can list assumed axioms that
+  contradict each other, after which everything checks. The ledger records
+  declared non-proofs; it does not detect this. A check that a proof did not
+  rest on a contradiction would help; whether it is affordable is open.
+- **The cost of a false axiom.** The tagging proposal above is untested.
+  Settled by working out which transports the runtime must guard.
+- **Explicit transport under axioms.** If common scripts need many manual
+  transports, the erased-axiom rule is too costly. Settled by sketching real
+  scripts.
+- **Partial failure.** The literature suggests a ladder: stage and publish
+  atomically, then idempotent roll-forward, then compensation only where
+  neither applies (PA §6). Whether the types should track any of this, for
+  example a first-class plan value, is undecided. Settled by sketching three
+  real scripts with and without it.
+- **Is the phase structure too rigid?** Scripts that must interleave parsing
+  with actions, such as reading one command's output to decide the next, need
+  aborts after effects. A policy can allow it per region; whether that is
+  enough needs the same sketches.
+- **Cost of type checking.** Totality does not bound cost. A resource bound on
+  normalization may still be needed.
+- **Erasure scheme.** Quantities in the manner of Idris 2 would serve both
+  erasure and linear handles, but its linearity is described as experimental
+  and it lacks quantity polymorphism (PA §3, §6).
+- **Is "reviewed" a mode?** Industrial practice distinguishes a justified
+  assumption from a bare one (PA §1). It could be a field on assumed entries
+  instead.
 - **Unknown type or deferred obligations only.** The proposal assumes the
-  latter. Revisit if the example scripts need too many annotations.
-- **Interactive shell use.** Assumed out of scope; revisit if scripts alone do
-  not justify the language.
-- **Typed pipelines and streaming.** Unaddressed. Needs its own note.
+  latter. Revisit if the sketches need too many annotations.
+- **Interactive use, pipelines and streaming.** Unaddressed. Regular stream
+  types from recent shell research are a starting point (PA §4).
+- **Novelty.** Certification standards, which grade assurance by verification
+  method, were read only at overview level (PA §8). The statement in the
+  summary should be rechecked against them before it is published anywhere.
 
 ## Prior art
 
-See [prior-art.md](prior-art.md) for the literature search, with citations.
-Its section 7 lists changes it suggests for this note; none has been applied
-yet. Its section 8 lists what is still unread after three rounds.
+See [prior-art.md](prior-art.md) for the literature search, with citations and
+a list of what remains unread.
 
-The search found no system that combines discharge modes, a transitive ledger
-and a per-module policy, but each ingredient has a precedent. The nearest are
+The nearest implemented precedents for the ledger and policy are
 SPARK/GNATprove with explicit assumptions, Verus `--no-cheating` with trusted
 regions, Agda `--safe` with its infective and coinfective options, Christakis,
 Müller and Wüstholz's explicit assumptions (FM 2012), and proof-dependency
-tracking for Viper and Gobra (Brugger et al., 2026).
-Lean users have discussed a `sorry` carrying a confidence value, but nothing
-was built.
+tracking for Viper and Gobra (Brugger et al., 2026). Lean users have discussed
+a `sorry` carrying a confidence value with a score per declaration; nothing
+was built. Tagging an axiom and aggregating over dependencies is therefore a
+known idea. What we did not find is a closed set of discharge modes with a
+declared, checked policy over the transitive set.
 
-The "fire triangle" cited under Alternatives is the gradual-types theorem of
-Lennon-Bertrand et al. (TOPLAS 2022). Pédrot and Tabareau use the same name
-for a different result about effects in dependent type theory (POPL 2020).
+Two results share the name "fire triangle". The one about gradual dependent
+types is Lennon-Bertrand et al. (TOPLAS 2022). The one about effects in
+dependent type theory, which motivates the seam rule, is Pédrot and Tabareau
+(POPL 2020).
