@@ -2,7 +2,7 @@
 
 Status: design study. Nothing is implemented or prototyped, so every claim
 below about how the design behaves is an expectation, not a result. Claims
-about other systems rest on [prior-art.md](prior-art.md), cited here by
+about other systems rest on [research/prior-art.md](research/prior-art.md), cited here by
 section as "PA §n"; that report says which sources were read and which were
 not.
 
@@ -372,7 +372,7 @@ imprecision.
 
 ## Prior art
 
-See [prior-art.md](prior-art.md) for the literature search, with citations and
+See [research/prior-art.md](research/prior-art.md) for the literature search, with citations and
 a list of what remains unread.
 
 The nearest implemented precedents for the ledger and policy are
