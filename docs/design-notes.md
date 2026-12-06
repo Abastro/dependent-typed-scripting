@@ -253,6 +253,14 @@ which each `fail` has become explicit abandon calls. Expanding the first
 sketch by hand bears this out for one script
 ([expansion](sketches/01-rotate-backups-expansion.md)).
 
+Handles cross function boundaries by the same rules. Either exit may move
+handles to the caller in its value, which is how a function returns a handle
+it created or gives its argument back on failure. A call may be passed, by
+value, only the caller's newest handles, so that abandon order stays newest
+first across caller and callee. An [executable model](../model/README.md)
+checks these rules on randomly generated blocks, with loops, branches, nested
+blocks and calls.
+
 Each part has a precedent, but no system read combines a checked must-consume
 success path with a declared, fallible abandon on failure
 ([survey](research/linear-resources-and-early-exit.md)). The one calculus with
@@ -404,10 +412,12 @@ imprecision.
   scripts.
 - **The handle form is unproved.** The claim is that every block the surface
   rules accept expands to a well-typed linear program. One script has been
-  expanded by hand. Loops that acquire handles, nested blocks, handles stored
-  in data and borrowing through function arguments are untested. Settled
-  first by an executable model with randomly generated blocks, then by a
-  mechanised proof of the expansion.
+  expanded by hand, and an executable model has checked several thousand
+  random blocks without finding a counterexample. Handles stored in data,
+  handles captured by functions passed as arguments, and one handle depending
+  on another are not modelled. Settled by a mechanised proof of the
+  expansion. The model showed that the core needs shared continuations, since
+  a plain tree grows exponentially.
 - **Partial failure.** The literature suggests a ladder: stage and publish
   atomically, then idempotent roll-forward, then compensation only where
   neither applies (PA §6). The handle form gives staging for system-backed

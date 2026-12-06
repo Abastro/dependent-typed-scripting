@@ -35,12 +35,22 @@ from typing import Callable
 
 @dataclass(frozen=True)
 class Out:
-    """Leave the block normally. No handle of the block may still be held."""
+    """Leave the block normally, moving `gives` to the caller.
+
+    No other handle of the block may still be held.
+    """
+
+    gives: tuple = ()
 
 
 @dataclass(frozen=True)
 class Fail:
-    """Leave the block with a failure, abandoning the handles it holds."""
+    """Leave the block with a failure, moving `gives` to the caller.
+
+    Every other handle the block holds is abandoned.
+    """
+
+    gives: tuple = ()
 
 
 Body = tuple  # of statements
@@ -94,9 +104,26 @@ class Loop:
 
 @dataclass(frozen=True)
 class Block:
-    """A nested block. Its `out` and `fail` return to the enclosing block."""
+    """A nested block whose outcome the enclosing block does not inspect.
+
+    Both exits resume the enclosing block, so neither may move a handle.
+    """
 
     body: Body
+
+
+@dataclass(frozen=True)
+class Call:
+    """A block used as a function that takes and returns handles.
+
+    `takes` are handles of the caller that the callee now owns. `out` resumes
+    the caller; `fail` runs `on_failure`. Either may give handles back or hand
+    over new ones.
+    """
+
+    body: Body
+    takes: tuple = ()
+    on_failure: Body = ABANDON_ALL
 
 
 # --- Core language ----------------------------------------------------------
@@ -190,12 +217,23 @@ class Rules:
     out_requires_nothing_held: bool = True
     failed_publish_returns_handle: bool = True
     loop_body_keeps_handles: bool = True
+    # Without this, a callee can abandon a handle older than ones its caller
+    # still holds, which breaks newest-first order across the two blocks.
+    call_takes_newest_only: bool = True
 
 
 # Handles held at a point in a block, oldest first, each with the nesting
 # depth of the block that acquired it. The order is the acquisition order that
 # `fail` reverses.
 Held = tuple  # of (handle name, depth)
+
+
+@dataclass(frozen=True)
+class Exits:
+    """What follows each way of leaving a block, given the handles moved out."""
+
+    out: Callable[[tuple], object]
+    fail: Callable[[tuple], object]
 
 
 def expand(block: Body, rules: Rules = Rules()) -> object:
@@ -209,12 +247,13 @@ def expand(block: Body, rules: Rules = Rules()) -> object:
         stmts: Body,
         held: Held,
         depth: int,
-        leave_block: Callable[[], object],
+        exits: Exits,
         fall_through: Callable[[Held], object],
     ) -> object:
         """Expand `stmts` when `held` is held on entry.
 
-        `leave_block` gives what runs after the enclosing block exits.
+        `exits` gives what runs after the enclosing block leaves by `out` or
+        by `fail`, given the handles it moves to its caller.
         `fall_through` gives what runs if the statements end without exiting,
         given what is held at that point.
         """
@@ -230,25 +269,32 @@ def expand(block: Body, rules: Rules = Rules()) -> object:
 
         def then(held_after: Held) -> object:
             if held_after not in continuations:
-                continuations[held_after] = expand_from(
-                    rest, held_after, depth, leave_block, fall_through
-                )
+                continuations[held_after] = expand_from(rest, held_after, depth, exits, fall_through)
             return continuations[held_after]
 
         def on_failure(handler: Body, held_then: Held) -> object:
-            return expand_from(handler, held_then, depth, leave_block, _must_exit)
+            return expand_from(handler, held_then, depth, exits, _must_exit)
 
         own = [name for name, d in held if d == depth]
 
-        match stmt:
-            case Out():
-                if rules.out_requires_nothing_held and own:
-                    raise Rejected(f"out while still holding {own}")
-                return leave_block()
+        def split_own(gives: tuple) -> tuple[tuple, list]:
+            """The block's handles that move to the caller, and those that stay."""
+            if not set(gives) <= set(own):
+                raise Rejected(f"cannot move {gives}: not handles of this block")
+            moved = tuple(name for name in own if name in gives)  # oldest first
+            return moved, [name for name in own if name not in gives]
 
-            case Fail():
-                core = leave_block()
-                for name in own:  # wrapping oldest first puts the newest outermost
+        match stmt:
+            case Out(gives):
+                moved, kept = split_own(gives)
+                if rules.out_requires_nothing_held and kept:
+                    raise Rejected(f"out while still holding {kept}")
+                return exits.out(moved)
+
+            case Fail(gives):
+                moved, kept = split_own(gives)
+                core = exits.fail(moved)
+                for name in kept:  # wrapping oldest first puts the newest outermost
                     core = CAbandon(name, core)
                 return core
 
@@ -287,8 +333,8 @@ def expand(block: Body, rules: Rules = Rules()) -> object:
                     return then(held_after)
 
                 core = CIf(
-                    expand_from(then_body, held, depth, leave_block, join),
-                    expand_from(else_body, held, depth, leave_block, join),
+                    expand_from(then_body, held, depth, exits, join),
+                    expand_from(else_body, held, depth, exits, join),
                 )
                 if len(joins) > 1:
                     raise Rejected("branches end holding different handles")
@@ -304,20 +350,73 @@ def expand(block: Body, rules: Rules = Rules()) -> object:
 
                 return CLoop(
                     loop,
-                    body=expand_from(body, held, depth, leave_block, back),
+                    body=expand_from(body, held, depth, exits, back),
                     after=then(held),
                 )
 
             case Block(body):
                 # A nested block cannot consume the outer block's handles, so
                 # the outer block resumes with exactly what it held.
+                def resume(moved: tuple) -> object:
+                    if moved:
+                        raise Rejected("a plain nested block cannot move handles out")
+                    return then(held)
+
                 return expand_from(
-                    body, held, depth + 1, lambda: then(held), _must_exit
-                )  # `then` shares one expansion among all the block's exits
+                    body, held, depth + 1, Exits(out=resume, fail=resume), _must_exit
+                )
+
+            case Call(body, takes, handler):
+                if not set(takes) <= set(own):
+                    raise Rejected(f"cannot pass {takes}: not handles of this block")
+                newest = _names(held)[len(held) - len(takes) :]
+                if rules.call_takes_newest_only and set(takes) != set(newest):
+                    raise Rejected(f"can only pass the newest handles, not {takes}")
+                in_callee = tuple(
+                    (name, depth + 1 if name in takes else d) for name, d in held
+                )
+
+                def held_on_return(moved: tuple) -> Held:
+                    # A handle given back keeps its place; a new one is newest.
+                    back = [e for e in held if e[0] not in takes or e[0] in moved]
+                    for name in moved:
+                        if name not in takes:
+                            if name in _names(tuple(back)):
+                                raise Rejected(f"{name} is already held")
+                            back.append((name, depth))
+                    return tuple(back)
+
+                # A function has one result type, so all its `out`s must move
+                # the same handles, and likewise all its `fail`s.
+                moved_by: dict[str, set] = {"out": set(), "fail": set()}
+                handlers: dict[Held, object] = {}
+
+                def after_out(moved: tuple) -> object:
+                    moved_by["out"].add(moved)
+                    return then(held_on_return(moved))
+
+                def after_fail(moved: tuple) -> object:
+                    moved_by["fail"].add(moved)
+                    held_then = held_on_return(moved)
+                    if held_then not in handlers:
+                        handlers[held_then] = on_failure(handler, held_then)
+                    return handlers[held_then]
+
+                core = expand_from(
+                    body, in_callee, depth + 1, Exits(after_out, after_fail), _must_exit
+                )
+                if any(len(moves) > 1 for moves in moved_by.values()):
+                    raise Rejected("exits of one call move different handles")
+                return core
 
         raise TypeError(f"not a statement: {stmt!r}")
 
-    return expand_from(block, (), 0, CReturn, _must_exit)
+    def finish(moved: tuple) -> object:
+        if moved:
+            raise Rejected("the outermost block has no caller to move handles to")
+        return CReturn()
+
+    return expand_from(block, (), 0, Exits(out=finish, fail=finish), _must_exit)
 
 
 def _must_exit(_held: Held) -> object:

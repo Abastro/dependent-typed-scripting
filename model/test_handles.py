@@ -18,6 +18,7 @@ from handles import (
     Block,
     CAbandon,
     CPublish,
+    Call,
     Close,
     Fail,
     If,
@@ -42,6 +43,7 @@ RUNS_PER_BLOCK = 25
 
 names = st.sampled_from(HANDLES)
 handlers = st.sampled_from([ABANDON_ALL, (Out(),)])
+moves = st.one_of(st.just(()), st.lists(names, max_size=2, unique=True).map(tuple))
 
 
 def bodies(statements):
@@ -49,8 +51,8 @@ def bodies(statements):
 
 
 operations = st.one_of(
-    st.just(Out()),
-    st.just(Fail()),
+    st.builds(Out, moves),
+    st.builds(Fail, moves),
     st.builds(Acquire, names, handlers),
     st.builds(Use, names, handlers),
     st.builds(Close, names, handlers),
@@ -63,6 +65,7 @@ statements = st.recursive(
         st.builds(If, bodies(inner), bodies(inner)),
         st.builds(Loop, bodies(inner)),
         st.builds(Block, bodies(inner).map(lambda body: body + (Fail(),))),
+        st.builds(Call, bodies(inner).map(lambda body: body + (Fail(),)), moves, handlers),
     ),
     max_leaves=12,
 )
@@ -99,7 +102,7 @@ def _steps(draw, outer, own, depth, budget, may_release=True):
     body = ()
     for _ in range(draw(st.integers(0, 4))):
         free = [h for h in HANDLES if h not in outer + own]
-        choices = ["if", "loop", "block"] if budget else []
+        choices = ["if", "loop", "block", "call"] if budget else []
         if free:
             choices.append("acquire")
         if outer + own:
@@ -130,6 +133,17 @@ def _steps(draw, outer, own, depth, budget, may_release=True):
                 body += (Loop(_neutral(draw, outer, own, depth, budget - 1)),)
             case "block":
                 body += (Block(_block(draw, outer + own, depth + 1, budget - 1)),)
+            case "call":
+                # Pass some of the newest handles; keep them if they may not go.
+                passed = own[len(own) - draw(st.integers(0, len(own))) :] if may_release else ()
+                kept = own[: len(own) - len(passed)]
+                callee, theirs = _steps(draw, outer + kept, passed, depth + 1, budget - 1)
+                returned = tuple(h for h in theirs if draw(st.booleans()))
+                rest = tuple(h for h in theirs if h not in returned)
+                body += (Call(callee + _release_all(draw, rest) + (Out(returned),), passed),)
+                own = kept + tuple(h for h in passed if h in returned) + tuple(
+                    h for h in returned if h not in passed
+                )
     return body, own
 
 
@@ -207,6 +221,19 @@ def test_switching_off_a_rule_lets_an_unsafe_block_through(broken):
         pytest.fail(f"no unsafe block found with {broken}")
 
 
+def test_passing_an_older_handle_breaks_abandon_order_unless_the_rule_forbids_it():
+    # Random search did not find this one within its budget, so it is given.
+    # The callee abandons `a` while the caller still holds the newer `b`.
+    block = (Acquire("a"), Acquire("b"), Call((Fail(),), takes=("a",)), Out())
+    with pytest.raises(Rejected):
+        expand(block)
+    core = expand(block, Rules(call_takes_newest_only=False))
+    check_linear(core)  # linear all the same: the fault is only in the order
+    with pytest.raises(Violation, match="older handle before a newer"):
+        for seed in range(RUNS_PER_BLOCK):
+            run(core, random.Random(seed))
+
+
 # --- Examples ------------------------------------------------------------------
 
 BACKUP = (
@@ -254,6 +281,43 @@ def test_failed_publish_abandons_the_staged_file_then_the_directory():
     ],
 )
 def test_rule_breaking_blocks_are_rejected(block):
+    with pytest.raises(Rejected):
+        expand(block)
+
+
+def test_a_function_can_create_a_handle_and_return_it():
+    create_tag = Call((Acquire("tag"), Out(gives=("tag",))))
+    assert_safe(expand((create_tag, Publish("tag"), Out())))
+
+
+def test_a_function_that_fails_can_give_its_argument_back_for_the_caller_to_abandon():
+    give_back = (Fail(gives=("tag",)),)
+    push = Call((Use("tag", on_failure=give_back),) + give_back, takes=("tag",))
+    core = expand((Acquire("tag"), push, Out()))
+    handler = core.ok.err  # acquire succeeded, then the use inside push failed
+    assert isinstance(handler, CAbandon) and handler.handle == "tag"
+    assert_safe(core)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param((Acquire("a"), Out(gives=("a",))), id="outermost block moving a handle out"),
+        pytest.param(
+            (Acquire("a"), Acquire("b"), Call((Close("a"), Out()), takes=("a",)), Fail()),
+            id="passing a handle that is not the newest",
+        ),
+        pytest.param(
+            (Call((Acquire("a"), If((Out(gives=("a",)),), (Close("a"), Out()))),), Fail()),
+            id="exits of one call moving different handles",
+        ),
+        pytest.param(
+            (Acquire("a"), Block((Acquire("b"), Out(gives=("b",)))), Fail()),
+            id="plain nested block moving a handle out",
+        ),
+    ],
+)
+def test_rule_breaking_moves_are_rejected(block):
     with pytest.raises(Rejected):
         expand(block)
 

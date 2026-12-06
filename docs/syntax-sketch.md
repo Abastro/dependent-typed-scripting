@@ -109,17 +109,26 @@ Stage.publish : { dir: borrow Dir, staged: Staged, ... }
 **Leaving an `Act` block.** There are two ways out, and the block's value is
 an `Outcome (f, a)`.
 
-- `out e` gives `Done e`. It is a type error if a handle belonging to the
-  block is still held, so nothing is released behind the author's back on the
-  success path.
-- `fail e` gives `Failed { cause = e, abandoned = fs }`. It runs the abandon
-  action of every handle the block still holds, most recently acquired first,
+- `out e` gives `Done e`. A handle that appears in `e` moves to the caller.
+  It is a type error if any other handle belonging to the block is still
+  held, so nothing is released behind the author's back on the success path.
+- `fail e` gives `Failed { cause = e, abandoned = fs }`. A handle that appears
+  in `e` moves to the caller, which is how a failed operation gives its
+  argument back. It runs the abandon action of every other handle the block
+  holds, most recently acquired first,
   attempts all of them, and collects their failures in `fs`.
 
 `fail` may appear only directly in the block or in an `else` handler of the
 block, not inside a function passed elsewhere, so its target is always the
 enclosing block. A handle that comes back inside an error keeps the place in
 the order that it had when first acquired.
+
+A function whose body is an `Act` block follows the same rules. A handle
+passed to it by value belongs to its block from then on. Only the caller's
+most recently acquired handles may be passed by value: otherwise the callee
+could abandon a handle older than ones the caller still holds, and abandon
+order would no longer be newest first across the two. Any handle may be
+passed as a borrow.
 
 **Discharge brackets.** An obligation that is not proved is filled by one of
 three tagged brackets. These are the only forms that add to the ledger.
@@ -153,8 +162,8 @@ command Tar = "tar"
 
 ## Not yet decided
 
-- How `out` moves a handle to the caller. A function that creates a handle
-  and returns it needs this, and the rule as stated forbids it.
+- How one handle's dependence on another is stated, for example a staged
+  file on its directory, so that closing the directory first is an error.
 - Whether a block may opt in to releasing some handles automatically at `out`.
 - How signals are delivered while a handle is held.
 - Whether evidence fields can be found automatically when omitted.
