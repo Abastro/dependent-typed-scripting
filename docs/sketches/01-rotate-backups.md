@@ -66,6 +66,14 @@ doomed : { existing: List BackupName, keep: Nat, proof keepPos: keep >= 1 }
       |> List.sortDescBy (.date)
       |> List.drop (Nat.pred { n = keep, pos = keepPos })
 
+construct Failure
+  CannotOpen    : OpenError -> Failure
+  CannotList    : ListError -> Failure
+  CannotStage   : StageError -> Failure
+  ArchiveFailed : Result (FillError, TarExit) -> Failure
+  CannotPublish : PublishError -> Failure
+  CannotClose   : CloseError -> Failure
+
 main : Args -[Script]> Exit = {Script|
   in args
 
@@ -77,15 +85,11 @@ main : Args -[Script]> Exit = {Script|
     out { source, backupDir, keep, keepPos }
   }
 
-  {Act|
+  outcome := {Act|
     today := Clock.today
 
-    Ok dir := Dir.open req.backupDir
-      else \err -> out (Exit.failure (describe err))
-
-    (dir, listed) := Dir.list dir
-    Ok names := listed
-      else \err -> {Act| Dir.close dir; out (Exit.failure (describe err)) }
+    Ok dir   := Dir.open req.backupDir  else (CannotOpen >> fail)
+    Ok names := Dir.list dir            else (CannotList >> fail)
 
     old := doomed {
       existing = names |> List.filterMap parseName,
@@ -95,39 +99,29 @@ main : Args -[Script]> Exit = {Script|
 
     // An unnamed file in the backup directory. It has no name until it is
     // published, so a failed archive never looks like a backup.
-    (dir, opened) := Dir.stage dir
-    Ok staged := opened
-      else \err -> {Act| Dir.close dir; out (Exit.failure (describe err)) }
+    Ok staged := Dir.stage dir          else (CannotStage >> fail)
 
-    (staged, filled) := Stage.fill (staged,
-      Tar.create { source = req.source, compress = Gzip, to = Stdout })
-    Ok Done := filled
-      else \err -> {Act|
-        Stage.discard staged
-        Dir.close dir
-        out (Exit.failure (describe err))
+    Ok Done := Stage.fill (staged,
+        Tar.create { source = req.source, compress = Gzip, to = Stdout })
+      else (ArchiveFailed >> fail)
+
+    Ok () := Stage.publish {
+        dir, staged,
+        name = nameFor today,
+        mode = CreateOnly,
+        level = Durable
       }
+      else \(err, staged) -> fail (CannotPublish err)
 
-    (dir, published) := Stage.publish {
-      dir, staged,
-      name = nameFor today,
-      mode = CreateOnly,
-      level = Durable
-    }
-    Ok () := published
-      else \(err, staged) -> {Act|
-        Stage.discard staged
-        Dir.close dir
-        out (Exit.failure (describe err))
-      }
-
-    (dir, failures) := Dir.removeEach (dir, old |> List.map (.text))
-    Dir.close dir
-
-    out <| failures |> \case
-      [] -> Exit.success
-      fs -> Exit.failure (describeAll fs)
+    failures := Dir.removeEach (dir, old |> List.map (.text))
+    Ok () := Dir.close dir              else (CannotClose >> fail)
+    out failures
   }
+
+  out <| outcome |> \case
+    Done []       -> Exit.success
+    Done failures -> Exit.failure (describeAll failures)
+    Failed f      -> Exit.failure (describe f)
 }
 ```
 
@@ -139,8 +133,8 @@ The ledger of `main` has one entry: the assumed `Command` declaration of
 **The three shell faults are type errors or cannot be written.**
 
 - A failed `tar` cannot leave a named archive. The staged file is linear, so
-  each branch must either publish or discard it, and publishing is a separate
-  operation that only runs after `filled` matched `Ok Done`.
+  it is either published or abandoned by `fail`, and publishing is a separate
+  operation that only runs after the fill matched `Ok Done`.
 - `keep = 0` aborts in the `Parse` block, before anything is opened.
   `Nat.pred` cannot be called without the evidence, so the subtraction that
   makes room for the new archive cannot underflow.
@@ -148,7 +142,7 @@ The ledger of `main` has one entry: the assumed `Command` declaration of
   takes `List BackupName`, so a stray file cannot be passed to it.
 
 **Tar's exit code 1 had to be faced.** The declaration says exit 1 means files
-changed while being read. `Ok Done := filled` does not match it, so the script
+changed while being read. The pattern `Ok Done` does not match it, so the script
 as written refuses to publish such an archive. A shell script that checks
 `$? -ne 0` makes the same choice without knowing it, and one that does not
 check makes the opposite choice. Either is defensible; here it is visible.
@@ -161,18 +155,16 @@ The types did not find this; writing the obligation down did.
 
 ## Where the rules pinched
 
-**1. Cleanup is repeated in every failure branch.** Four `else` branches each
-close `dir`, and two also discard `staged`. This is linearity doing its job,
-and it is also the noisiest part of the script. A scoped form would remove
-it: an operation that takes the body as a function, hands it the handle, and
-releases the handle when the body returns. The body would then leave early
-with a failure value and no manual cleanup. This needs a decision on how
-early exit from a scope works when abort is not allowed.
+**1. Cleanup was repeated in every failure branch.** The first version of
+this script closed `dir` in four `else` branches and discarded `staged` in
+two. The `fail` exit now does this: it abandons whatever the block still
+holds. The version above is the result. See
+[the expansion](01-rotate-backups-expansion.md) for what `fail` stands for at
+each exit.
 
-**2. Handles are threaded by hand.** `(dir, listed) := Dir.list dir` returns
-the handle next to the result on every call. Rebinding keeps the names
-stable, but the pairing is clutter. The scoped form above could also thread
-the handle implicitly.
+**2. Handles were threaded by hand.** The first version wrote
+`(dir, listed) := Dir.list dir` on every call. Operations now borrow the
+handle. The expansion shows the threading that the borrow stands for.
 
 **3. Outcome-dependent types were not needed.** Every operation here returns
 a sum whose branches carry the handles that still exist: `publish` returns
@@ -207,7 +199,8 @@ handle inside the library, so the rule needs an exact statement.
 
 ## What this suggests for the design note
 
-- Add a scoped-handle form and decide how leaving it early works (pinch 1, 2).
+- Add the handle form with its two exits, which came out of pinches 1 and 2
+  and is now in the syntax sketch.
 - Say that sums of linear values are the default for operation results and
   that computed result types are the exception (pinch 3).
 - Rewrite the open question about the phase structure in light of pinch 4.

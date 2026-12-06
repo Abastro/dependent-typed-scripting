@@ -78,14 +78,48 @@ Because parameters are grouped in records, a function that needs evidence
 takes it as a field, and punning passes it along.
 
 **Refutable binding.** `pattern := e else handler` binds when the result of
-`e` matches and otherwise runs `handler` on the value, which must end the
-block with `out`. This is how the outcome of an operation on the world is
-handled without nesting.
+`e` matches. Otherwise it applies `handler` to the value that did not match,
+and the handler must leave the block. This is how the outcome of an operation
+on the world is handled without nesting.
 
 ```
-Ok dir := Dir.open path
-  else \err -> out (Exit.failure (describe err))
+Ok dir := Dir.open path  else (CannotOpen >> fail)
 ```
+
+**Handles.** A handle type is declared with `resource` and names its abandon
+action, which consumes the handle and reports a failure as a value.
+
+```
+resource Staged
+  abandon = Stage.discard     // Staged -[Act]> Option AbandonFailure
+```
+
+A handle bound inside an `Act` block belongs to that block. An operation
+either borrows a handle, written `borrow T` in its signature, and leaves it
+held, or consumes it. A consuming operation that fails either returns the
+handle inside its error or has consumed it anyway; it never leaves this open.
+
+```
+Dir.list      : borrow Dir -[Act]> Result (ListError, List Name)
+Dir.close     : Dir -[Act]> Result (CloseError, ())
+Stage.publish : { dir: borrow Dir, staged: Staged, ... }
+                  -[Act]> Result ((PublishError, Staged), ())
+```
+
+**Leaving an `Act` block.** There are two ways out, and the block's value is
+an `Outcome (f, a)`.
+
+- `out e` gives `Done e`. It is a type error if a handle belonging to the
+  block is still held, so nothing is released behind the author's back on the
+  success path.
+- `fail e` gives `Failed { cause = e, abandoned = fs }`. It runs the abandon
+  action of every handle the block still holds, most recently acquired first,
+  attempts all of them, and collects their failures in `fs`.
+
+`fail` may appear only directly in the block or in an `else` handler of the
+block, not inside a function passed elsewhere, so its target is always the
+enclosing block. A handle that comes back inside an error keeps the place in
+the order that it had when first acquired.
 
 **Discharge brackets.** An obligation that is not proved is filled by one of
 three tagged brackets. These are the only forms that add to the ledger.
@@ -119,7 +153,8 @@ command Tar = "tar"
 
 ## Not yet decided
 
-- How a type states that a value is linear.
+- Whether a block may opt in to releasing some handles automatically at `out`.
+- How signals are delivered while a handle is held.
 - Whether evidence fields can be found automatically when omitted.
 - The syntax of policies beyond the single form above.
 - How a declaration states an output type that depends on its flags, beyond
