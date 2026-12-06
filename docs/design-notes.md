@@ -211,12 +211,11 @@ of an existing language, and the convenience of inferred imprecision.
 
 ## Prior art
 
-Listed from memory during discussion, not yet checked against the sources.
-[TODO: add citations.]
+See [prior-art.md](prior-art.md) for the literature search, with citations.
+Its section 7 lists changes it suggests for this note; none has been applied
+yet. Its section 8 lists leads that were not verified.
 
-- Dependent languages: Idris 2, Lean 4, Agda.
-- Refinement with solvers: F*, Liquid Haskell, Dafny.
-- Gradual dependent types: Eremondi, Tanter and Garcia; GCIC.
-- Programming and logical fragments together: Zombie / Trellys.
-- Hybrid checking: Sage.
-- Configuration: Dhall, Nickel, CUE.
+The search found no system that combines discharge modes, a transitive ledger
+and a per-module policy, but each ingredient has a precedent. The nearest are
+SPARK/GNATprove with explicit assumptions, Verus `--no-cheating` with trusted
+regions, and Agda `--safe` with its infective and coinfective options.
