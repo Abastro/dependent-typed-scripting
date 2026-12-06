@@ -213,7 +213,7 @@ of an existing language, and the convenience of inferred imprecision.
 
 See [prior-art.md](prior-art.md) for the literature search, with citations.
 Its section 7 lists changes it suggests for this note; none has been applied
-yet. Its section 8 lists what is still unread after two rounds.
+yet. Its section 8 lists what is still unread after three rounds.
 
 The search found no system that combines discharge modes, a transitive ledger
 and a per-module policy, but each ingredient has a precedent. The nearest are
@@ -221,6 +221,8 @@ SPARK/GNATprove with explicit assumptions, Verus `--no-cheating` with trusted
 regions, Agda `--safe` with its infective and coinfective options, Christakis,
 Müller and Wüstholz's explicit assumptions (FM 2012), and proof-dependency
 tracking for Viper and Gobra (Brugger et al., 2026).
+Lean users have discussed a `sorry` carrying a confidence value, but nothing
+was built.
 
 The "fire triangle" cited under Alternatives is the gradual-types theorem of
 Lennon-Bertrand et al. (TOPLAS 2022). Pédrot and Tabareau use the same name
