@@ -49,6 +49,15 @@ structural type cannot (PA §4, §5). The limits of this evidence: in the Bash
 sample most real bugs were application logic, and no study read measures the
 damage from partial failure.
 
+A later survey of practice ([research/shell-practice.md](research/shell-practice.md))
+sharpens the limit. Quoting is a lint finding in a fifth of files and about
+5% of the real fixes in that sample. In the studies of CI jobs it read, the
+leading causes of intermittent failure are remote services, a misconfigured
+environment and time limits, and between 2% and 3% of public builds are run
+again. The defects this design closes most completely are therefore the best
+known ones, not the ones most often fixed. What it leaves open is listed
+under "The process boundary" in the risks below.
+
 Existing tools sit at two ends. Shells and dynamic scripting languages check
 almost nothing before running. Dependently typed languages can state the
 properties and can list the axioms a definition rests on, but they do not
@@ -431,7 +440,27 @@ imprecision.
   "behaviour when the process is killed" into scope.
 - **Interruption.** A signal can arrive while a handle is held. The survey
   suggests holding signals back and delivering them as data at operations
-  that can be interrupted. Not designed.
+  that can be interrupted. Not designed. The practice survey adds what such a
+  rule must decide. The script is usually waiting on a command when the
+  signal arrives, so the runtime has to own that wait. Most supervisors
+  signal one process, so the runtime must choose whether to pass the signal
+  to the command. Abandon actions must finish within the supervisor's grace
+  period, which is 10 seconds for Docker, and a second signal must not cut
+  them short. A hard kill runs nothing, so a handle whose correctness needs
+  its abandon action is weaker than one the kernel releases.
+- **The process boundary.** The design says what a command returns and
+  nothing about running it. The practice survey lists what is missing, in
+  the order its evidence supports. There is no way to retry a step and no
+  time limit on a command, and those are the commonest causes of
+  intermittent failure in the CI studies. The installed tool is never
+  compared with the version a declaration was written for. No rule says
+  where a command's standard error goes or what a pipeline's status is. No
+  rule says what happens to a running command, and to anything it started,
+  when the script stops. There is no lock against two runs at once, no dry
+  run, and no trace of commands run. Two smaller omissions: nothing makes it
+  an error to ignore a result that carries no handle, and nothing says how a
+  record of flags becomes an argument list, so that an operand beginning
+  with a dash cannot be read as an option.
 - **Command declarations claim more than output formats.** Effect classes and
   modelled handles both rest on the declaration. See the first risk above.
 - **Cost of type checking.** Totality does not bound cost. A resource bound on
@@ -453,9 +482,12 @@ imprecision.
 ## Prior art
 
 See [research/prior-art.md](research/prior-art.md) for the literature search, with citations and
-a list of what remains unread. Two narrower surveys followed it:
-[research/linear-resources-and-early-exit.md](research/linear-resources-and-early-exit.md)
-and [research/idempotence.md](research/idempotence.md).
+a list of what remains unread. Three narrower surveys followed it:
+[research/linear-resources-and-early-exit.md](research/linear-resources-and-early-exit.md),
+[research/idempotence.md](research/idempotence.md) and
+[research/shell-practice.md](research/shell-practice.md), which covers
+codified best practice, studies of real script failures, behaviour under
+signals and timeouts, and what newer shells changed.
 
 The nearest implemented precedents for the ledger and policy are
 SPARK/GNATprove with explicit assumptions, Verus `--no-cheating` with trusted
