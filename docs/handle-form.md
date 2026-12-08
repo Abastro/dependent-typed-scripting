@@ -1,15 +1,18 @@
 # The handle form as a theorem
 
-Status: the definitions, the statement and the examples are written in Lean
-in [proof/Proof/Handles.lean](../proof/Proof/Handles.lean), which builds with
-Lean 4.36.0. The theorem is **proved**, and `#print axioms` lists only
-`propext`, one of Lean's standard axioms.
+Status: two statements, both written in Lean. The first, for blocks that keep
+their handles to themselves, is in
+[proof/Proof/Handles.lean](../proof/Proof/Handles.lean) and is **proved**;
+`#print axioms` lists only `propext`, one of Lean's standard axioms. The
+second, for blocks that call each other and move handles, is in
+[proof/Proof/Calls.lean](../proof/Proof/Calls.lean) and is **stated and not
+yet proved**; that file has not yet been compiled.
 
 The [design note](design-notes.md) gives a block two exits, `out` and `fail`,
 and claims they are only surface syntax: a block expands into a plain program
 in which each `fail` has become explicit abandon calls, and that program
-releases every handle. This page says what that means exactly for the
-simplest blocks, the ones without loops, nested blocks or calls.
+releases every handle. This page says what that means exactly, first for
+blocks without calls and then with them. Loops are not covered.
 
 ## An example
 
@@ -102,25 +105,91 @@ expansion ends badly:
 | publishes a file, then uses it | use of a handle not held | `misused` |
 | treats a failed publish as if the file were gone | `out` in a handler while the file is held again | `leaked` |
 
-## What the statement does not say
+## Calls that move handles
 
-- **It covers less than the Python model.** [model/handles.py](../model/handles.py)
-  also has loops, nested blocks, function calls that move handles in and
-  out, and a core with shared continuations. Those are where the model found
-  its real rules, such as "a call may be passed only the caller's newest
-  handles". None of that is stated in Lean yet.
-- **The proof is bookkeeping.** `accepts`, `expand` and `run` all keep the
-  list of handles held in the same way: add on acquire, remove on close and
-  on a successful publish. The proof shows that the three agree, and it is
-  two short inductions. So a mistake made the same way in all three, such as
-  the wrong answer to "is the handle gone after a failed close", would not
-  be caught. Which operations consume a handle, and when, is taken as given
-  here. In the design it comes from each operation's declaration.
-- **Abandon order cannot go wrong in this fragment.** `fail` abandons what
-  the block holds in the order the block holds it, so the verdict
-  `outOfOrder` is out of reach by construction. The newest-first rule only
-  has something to forbid once a call can take some handles away from its
-  caller, which is item 2 below.
+A block can use another block as a function, pass it handles, and receive
+handles from either exit. The design note has two uses in mind: a function
+that returns a handle it created, and a function that gives its argument
+back when it fails.
+
+The plain programs and the judge stay exactly as above. A call leaves no
+trace in the plain program: the function's steps are written out in place,
+and each of its exits continues with what the caller does next. What changes
+is the surface rules. They now follow who owns what, block by block, while
+the judge still sees one list of open handles. So the two no longer keep the
+same books, and the statement has something to catch.
+
+**A call** names the handles it passes and the function's exit contract:
+the handles `out` gives the caller and the handles `fail` gives the caller.
+The function owns what it was passed and what it acquires. It may borrow the
+other handles of its caller but not close, publish or abandon them.
+
+**Three rules** are about moving handles.
+
+| Rule | Without it |
+|---|---|
+| `out` moves exactly what the contract says, and the block owns nothing else. | A function returns owning a handle the caller never learns of. It leaks. |
+| A call may be passed only the caller's newest handles. | The function fails and abandons a handle older than one its caller still holds. |
+| `fail` may give back only the block's oldest handles: everything it abandons is newer than everything it gives. | The function abandons a handle and gives a newer one to its caller, which abandons it second. |
+
+The third rule is new. The Python model did not have it, and accepted this
+function:
+
+    acquire a   (if that fails, leave by out)
+    acquire b   (if that fails, close a and leave by out)
+    fail, giving b to the caller
+
+Its expansion abandons `a` while the newer `b` is open, and the caller's
+handler abandons `b` afterwards. Three thousand random blocks per test run
+had not produced it. It turned up when the rules had to be written down
+exactly for this file. The model now has the rule and this function as a
+test.
+
+### The statement
+
+> If the surface rules accept a script, then every run of its expansion ends
+> `clean`, whichever operations fail and whichever way the branches go.
+
+```lean
+theorem accepted_scripts_run_clean (b : Block) (ok : acceptsScript b = true)
+    (choices : List Bool) : run choices [] (expandScript b) = .clean
+```
+
+`clean` now says more than it did. The judge allows an abandon only of the
+newest open handle, so the statement includes: a handle is abandoned only
+when no handle acquired after it is still open, across callers and callees.
+
+The Lean file works three accepted scripts: the backup script with staging
+moved into a function that returns the file, a function that gives the file
+back when publishing fails, and a nested block. It also has four scripts
+that each break one rule about moving handles. None is accepted, and the
+judge's verdicts are `outOfOrder`, `outOfOrder`, `leaked` and `misused`.
+
+Before any proof, a Python copy of the three functions ran 250,000 accepted
+random scripts, half of them with calls that move handles, and found no run
+that was not clean. With either of the last two rules removed it found one
+within three thousand scripts.
+
+## What the statements do not say
+
+- **Loops are missing.** [model/handles.py](../model/handles.py) has them,
+  with the rule that a loop body ends holding what it started with. A nested
+  block needs no form of its own: it is a call that moves nothing.
+- **Programs are trees.** What follows a call is copied once for each exit of
+  the function, so an expansion can be exponentially larger than its script.
+  The model shares continuations instead. This does not affect the
+  statement, only how far the expansion is from something to compile to.
+- **A contract fixes an order.** A function's contract lists the handles each
+  exit gives, newest first, and every `out` must match it exactly. The model
+  only asks that all `out`s give the same set.
+- **The first proof is bookkeeping.** Without calls, `accepts`, `expand` and
+  `run` all keep the list of handles held in the same way, and abandon order
+  cannot go wrong by construction. That proof shows the three agree and
+  little more. The statement with calls is the one with content.
+- **Which operations consume a handle is taken as given.** A mistake made the
+  same way in the rules and in the judge, such as the wrong answer to "is
+  the handle gone after a failed close", would not be caught. In the design
+  that answer comes from each operation's declaration.
 - **Handles carry no data.** A handle is a name. The plain program is not
   typed, and nothing says what an operation computes.
 - **Abandoning always releases.** In the design an abandon can itself fail,
@@ -131,10 +200,8 @@ expansion ends badly:
 
 ## What would come next
 
-1. Compile the file and prove the statement. Done: by induction on the
-   block, for any list of handles held on entry (`run_expand`), with `fail`
-   handled by a lemma that abandoning everything held ends clean
-   (`run_abandonAll`).
-2. Add calls that move handles, with the newest-handles rule, since that is
-   the rule the model had to discover.
-3. Add loops and nested blocks.
+1. Prove the statement without calls. Done: by induction on the block, for
+   any list of handles held on entry (`run_expand`), with `fail` handled by
+   a lemma that abandoning everything held ends clean (`run_abandonAll`).
+2. Compile `Calls.lean` and prove the statement with calls.
+3. Add loops.
