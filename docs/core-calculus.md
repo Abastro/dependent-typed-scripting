@@ -2,15 +2,14 @@
 
 Status: the definitions and the statement are written in Lean in
 [proof/Proof/Core.lean](../proof/Proof/Core.lean), which builds with Lean
-4.36.0. The main theorem is stated and **not yet proved**. Three smaller
-results are proved from it, so they hold only if it does. Lean reports this
-itself: asked which axioms `never_stuck` rests on, it lists `sorryAx`, its
-name for a missing proof.
+4.36.0. The main theorem is **proved**, and so are three smaller results
+that follow from it. Asked which axioms the main theorem rests on, Lean lists
+only `propext`, one of its standard axioms, so no step of the proof is taken
+on trust.
 
 The [design note](design-notes.md) sets one goal: a checked script goes wrong
 only in ways it lists. This page says what that means exactly, for a language
-small enough to read in one sitting. Writing it down is the point. A proof
-would come next.
+small enough to read in one sitting, and proves that the language meets it.
 
 ## The calculus
 
@@ -123,8 +122,10 @@ of each row. The "evidence from" column can be read off the definitions.
 
 ## What would come next
 
-1. Prove the main theorem. It should go by induction on the program, after
-   generalising from the empty environment to any well-typed one.
+1. Prove the main theorem. Done: it goes by induction on the program
+   (`eval_ends`), generalised from the empty environment to any well-typed
+   one and from the program's ledger to any ledger containing it. `#print
+   axioms` lists only `propext`.
 2. Give entries a meaning of their own, so the theorem can say "if every
    entry in the ledger is true of this world, the run does not go wrong".
 3. Add the handle form, whose expansion is already tested in

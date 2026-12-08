@@ -230,14 +230,208 @@ def Listed (e : Expr) (τ : Ty) : Result → Prop
   | .wrong l => l ∈ ledger e
   | .stuck => False
 
+/-! ## Proof of the goal
+
+The proof generalises the statement to open programs: any environment
+whose values fit their types, and any ledger that contains the program's
+own. -/
+
+/-- The endings that the generalised lemma allows: values of the type under
+ledger `L`, a rejection only if `mayRej` holds, going wrong only on an entry
+of `L`, and never stuck. -/
+def Ends (L : List Label) (mayRej : Bool) (τ : Ty) : Result → Prop
+  | .val v => ValOk L v τ
+  | .rejected => mayRej = true
+  | .wrong l => l ∈ L
+  | .stuck => False
+
+/-- Allowing rejection in more places keeps every allowed ending allowed. -/
+theorem Ends.weaken {L b b' τ r} (h : Ends L b τ r) (hb : b = true → b' = true) :
+    Ends L b' τ r := by
+  cases r with
+  | val v => exact h
+  | rejected => exact hb h
+  | wrong l => exact h
+  | stuck => exact h.elim
+
+/-- Sequencing ends as allowed if the first part does and the rest does for
+every value the first part may give. -/
+theorem Ends.andThen {L b σ τ r} {k : Val → Result} (h : Ends L b σ r)
+    (hk : ∀ v, ValOk L v σ → Ends L b τ (k v)) : Ends L b τ (r.andThen k) := by
+  cases r with
+  | val v => exact hk v h
+  | rejected => exact h
+  | wrong l => exact h
+  | stuck => exact h.elim
+
+/-- With `L` the program's own ledger, the allowed endings are the listed ones. -/
+theorem Ends.listed {e τ r} (h : Ends (ledger e) (mayReject e) τ r) : Listed e τ r := by
+  cases r <;> exact h
+
+/-- An environment whose values fit their types under ledger `L`. -/
+inductive EnvOk (L : List Label) : List Val → List Ty → Prop where
+  | nil : EnvOk L [] []
+  | cons {v ρ τ Γ} : ValOk L v τ → EnvOk L ρ Γ → EnvOk L (v :: ρ) (τ :: Γ)
+
+/-- Looking up a typed variable in a fitting environment finds a fitting value. -/
+theorem EnvOk.lookup {L ρ Γ} (h : EnvOk L ρ Γ) :
+    ∀ {i : Nat} {τ}, Γ[i]? = some τ → ∃ v, ρ[i]? = some v ∧ ValOk L v τ := by
+  induction h with
+  | nil => intro i τ hi; simp at hi
+  | cons hv _ ih =>
+    intro i τ hi
+    cases i with
+    | zero => simp at hi; subst hi; exact ⟨_, rfl, hv⟩
+    | succ i => simpa using ih (by simpa using hi)
+
+/-- Inverting a successful `Option.bind`. -/
+theorem bind_eq_some' {α β} {o : Option α} {f : α → Option β} {b : β}
+    (h : o.bind f = some b) : ∃ a, o = some a ∧ f a = some b := by
+  cases o with
+  | none => simp at h
+  | some a => exact ⟨a, rfl, h⟩
+
+/-- Inverting a successful guarded `some`. -/
+theorem ite_eq_some' {p : Prop} [Decidable p] {α} {x y : α}
+    (h : (if p then some x else none) = some y) : p ∧ x = y := by
+  split at h <;> simp_all
+
+/-- The generalised goal: in any environment that fits its types, under any
+ledger `L` containing the program's own, a checked program ends as allowed. -/
+theorem eval_ends (w : World) (L : List Label) (e : Expr) :
+    ∀ {Γ ρ τ}, infer Γ e = some τ → EnvOk L ρ Γ → (∀ l ∈ ledger e, l ∈ L) →
+      Ends L (mayReject e) τ (eval w ρ e) := by
+  induction e with
+  | lit n =>
+    intro Γ ρ τ ht _ _
+    cases ht
+    exact ValOk.nat n
+  | var i =>
+    intro Γ ρ τ ht hρ _
+    obtain ⟨v, hv, hvt⟩ := hρ.lookup ht
+    simp only [eval, hv]
+    exact hvt
+  | letE e body ihe ihb =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨a, ha, hb⟩ := bind_eq_some' ht
+    simp only [eval]
+    refine Ends.andThen ((ihe ha hρ fun l h => hL l (by simp [ledger, h])).weaken
+      fun h => by simp [mayReject, h]) fun v hv => ?_
+    exact (ihb hb (.cons hv hρ) fun l h => hL l (by simp [ledger, h])).weaken
+      fun h => by simp [mayReject, h]
+  | unit =>
+    intro Γ ρ τ ht _ _
+    cases ht
+    exact ValOk.unit
+  | run k =>
+    intro Γ ρ τ ht _ _
+    cases ht
+    simp only [eval]
+    split
+    · exact ValOk.inr _ _ _ (.nat _)
+    · exact ValOk.inl _ _ _ (.nat _)
+  | parse e ih =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨a, ha, hif⟩ := bind_eq_some' ht
+    obtain ⟨rfl, rfl⟩ := ite_eq_some' hif
+    simp only [eval]
+    refine Ends.andThen ((ih ha hρ hL).weaken fun _ => rfl) fun v hv => ?_
+    cases hv with
+    | nat n =>
+      cases n with
+      | zero => rfl
+      | succ n => exact ValOk.checked _ (Nat.succ_pos n)
+  | tryParse e ih =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨a, ha, hif⟩ := bind_eq_some' ht
+    obtain ⟨rfl, rfl⟩ := ite_eq_some' hif
+    simp only [eval]
+    refine Ends.andThen (ih ha hρ hL) fun v hv => ?_
+    cases hv with
+    | nat n =>
+      cases n with
+      | zero => exact ValOk.inl _ _ _ .unit
+      | succ n => exact ValOk.inr _ _ _ (.checked _ (Nat.succ_pos n))
+  | assumed l e ih =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨a, ha, hif⟩ := bind_eq_some' ht
+    obtain ⟨rfl, rfl⟩ := ite_eq_some' hif
+    simp only [eval]
+    refine Ends.andThen (ih ha hρ fun l' h => hL l' (by simp [ledger, h])) fun v hv => ?_
+    cases hv with
+    | nat n => exact ValOk.trusted n l (hL l (by simp [ledger]))
+  | forget e ih =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨a, ha, hif⟩ := bind_eq_some' ht
+    obtain ⟨rfl, rfl⟩ := ite_eq_some' hif
+    simp only [eval]
+    refine Ends.andThen (ih ha hρ hL) fun v hv => ?_
+    cases hv with
+    | checked n _ => exact ValOk.nat n
+    | trusted n _ _ => exact ValOk.nat n
+  | div a b iha ihb =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨ta, hta, hrest⟩ := bind_eq_some' ht
+    obtain ⟨tb, htb, hif⟩ := bind_eq_some' hrest
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ite_eq_some' hif
+    simp only [eval]
+    refine Ends.andThen ((iha hta hρ fun l h => hL l (by simp [ledger, h])).weaken
+      fun h => by simp [mayReject, h]) fun va hva => ?_
+    refine Ends.andThen ((ihb htb hρ fun l h => hL l (by simp [ledger, h])).weaken
+      fun h => by simp [mayReject, h]) fun vb hvb => ?_
+    cases hva with
+    | nat m =>
+      cases hvb with
+      | checked n hn =>
+        cases n with
+        | zero => exact absurd hn (Nat.lt_irrefl 0)
+        | succ n => exact ValOk.nat _
+      | trusted n l hl =>
+        cases n with
+        | zero => exact hl
+        | succ n => exact ValOk.nat _
+  | inl e right ih =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨a, ha, hs⟩ := bind_eq_some' ht
+    cases hs
+    simp only [eval]
+    exact Ends.andThen (ih ha hρ hL) fun v hv => ValOk.inl _ _ _ hv
+  | inr left e ih =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨b, hb, hs⟩ := bind_eq_some' ht
+    cases hs
+    simp only [eval]
+    exact Ends.andThen (ih hb hρ hL) fun v hv => ValOk.inr _ _ _ hv
+  | caseOf e onLeft onRight ihe ihl ihr =>
+    intro Γ ρ τ ht hρ hL
+    obtain ⟨t, hte, hm⟩ := bind_eq_some' ht
+    cases t with
+    | sum a b =>
+      obtain ⟨tl, htl, hrest⟩ := bind_eq_some' hm
+      obtain ⟨tr, htr, hif⟩ := bind_eq_some' hrest
+      obtain ⟨rfl, rfl⟩ := ite_eq_some' hif
+      simp only [eval]
+      refine Ends.andThen ((ihe hte hρ fun l h => hL l (by simp [ledger, h])).weaken
+        fun h => by simp [mayReject, h]) fun v hv => ?_
+      cases hv with
+      | inl v _ _ hv =>
+        exact (ihl htl (.cons hv hρ) fun l h => hL l (by simp [ledger, h])).weaken
+          fun h => by simp [mayReject, h]
+      | inr v _ _ hv =>
+        exact (ihr htr (.cons hv hρ) fun l h => hL l (by simp [ledger, h])).weaken
+          fun h => by simp [mayReject, h]
+    | nat => simp at hm
+    | pos => simp at hm
+    | unit => simp at hm
+
 /-- **The goal.** A checked program, run in any world, ends in a way it
 lists: with a value of its type, with a rejection if it contains a `parse`,
 or by going wrong on an entry of its own ledger. It never gets stuck.
 
-Stated and not yet proved. -/
+Proved from `eval_ends`; `#print axioms` lists only `propext`. -/
 theorem goes_wrong_only_as_listed (w : World) (e : Expr) (τ : Ty)
-    (checked : infer [] e = some τ) : Listed e τ (eval w [] e) := by
-  sorry
+    (checked : infer [] e = some τ) : Listed e τ (eval w [] e) :=
+  (eval_ends w (ledger e) e checked .nil fun _ h => h).listed
 
 /-- A program that takes nothing on trust never goes wrong. -/
 theorem empty_ledger_never_wrong (w : World) (e : Expr) (τ : Ty)
