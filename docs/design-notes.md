@@ -1,7 +1,9 @@
 # Design direction: no silent trust
 
-Status: design study. Nothing is implemented or prototyped, so every claim
-below about how the design behaves is an expectation, not a result. Claims
+Status: design study. Nothing is implemented, so every claim below about how
+the design behaves is an expectation, not a result. Two claims have been
+tested on executable models ([model/](../model/README.md)), and the goal has
+been proved for a small calculus ([core-calculus.md](core-calculus.md)). Claims
 about other systems rest on [research/prior-art.md](research/prior-art.md), cited here by
 section as "PA §n"; that report says which sources were read and which were
 not.
@@ -112,8 +114,10 @@ side. Goal 9 is the claim that the two together leave nothing out. Goals 5 to
 7 keep the result usable.
 
 Goal 9 is written out as a theorem about a small calculus in
-[core-calculus.md](core-calculus.md), with the definitions in Lean. It is
-stated there and not yet proved.
+[core-calculus.md](core-calculus.md) and proved in Lean. That calculus has
+the two options and little else, so the result shows the principle is
+coherent. It says nothing yet about handles, phases, or anything in the
+table below.
 
 Target uses, in order: shell-style automation, then configuration.
 

@@ -463,6 +463,96 @@ theorem never_stuck (w : World) (e : Expr) (τ : Ty)
   rw [h] at listed
   exact listed
 
+/-! ## What "an entry turned out false" means
+
+`wrong l` names an entry, and the theorem above does not say that the entry
+was false. To say it, compare the run with an audit of the same run, in
+which every entry is checked when it is taken on trust. The design never
+does this at run time: entries are erased. The results below say what
+erasing them costs. If the audit finds no false entry, the ordinary run is
+the same run. If the ordinary run goes wrong, the audit finds a false entry. -/
+
+/-- Run a program with every entry checked at the moment it is taken on
+trust: an `assumed l` that vouches for zero ends the run with `wrong l` on
+the spot. Everything else is as in `eval`. -/
+def audit (w : World) : List Val → Expr → Result
+  | _, .lit n => .val (.nat n)
+  | ρ, .var i =>
+    match ρ[i]? with
+    | some v => .val v
+    | none => .stuck
+  | ρ, .letE e body => (audit w ρ e).andThen fun v => audit w (v :: ρ) body
+  | _, .unit => .val .unit
+  | _, .run k =>
+    match w k with
+    | .ok output => .val (.inr (.nat output))
+    | .error code => .val (.inl (.nat code))
+  | ρ, .parse e =>
+    (audit w ρ e).andThen fun
+      | .nat 0 => .rejected
+      | .nat (n + 1) => .val (.pos (n + 1) none)
+      | _ => .stuck
+  | ρ, .tryParse e =>
+    (audit w ρ e).andThen fun
+      | .nat 0 => .val (.inl .unit)
+      | .nat (n + 1) => .val (.inr (.pos (n + 1) none))
+      | _ => .stuck
+  | ρ, .assumed l e =>
+    (audit w ρ e).andThen fun
+      | .nat 0 => .wrong l
+      | .nat (n + 1) => .val (.pos (n + 1) (some l))
+      | _ => .stuck
+  | ρ, .forget e =>
+    (audit w ρ e).andThen fun
+      | .pos n _ => .val (.nat n)
+      | _ => .stuck
+  | ρ, .div a b =>
+    (audit w ρ a).andThen fun va =>
+      (audit w ρ b).andThen fun vb =>
+        match va, vb with
+        | .nat _, .pos 0 (some l) => .wrong l
+        | .nat m, .pos (n + 1) _ => .val (.nat (m / (n + 1)))
+        | _, _ => .stuck
+  | ρ, .inl e _ => (audit w ρ e).andThen fun v => .val (.inl v)
+  | ρ, .inr _ e => (audit w ρ e).andThen fun v => .val (.inr v)
+  | ρ, .caseOf e onLeft onRight =>
+    (audit w ρ e).andThen fun
+      | .inl v => audit w (v :: ρ) onLeft
+      | .inr v => audit w (v :: ρ) onRight
+      | _ => .stuck
+
+
+/-- The ordinary run and its audit are the same run, unless the audit finds
+a false entry. Stated and not yet proved. -/
+theorem same_run_or_false_entry (w : World) (ρ : List Val) (e : Expr) :
+    eval w ρ e = audit w ρ e ∨ ∃ l, audit w ρ e = .wrong l := by
+  sorry
+
+/-- **Going wrong means an entry was false.** If a run goes wrong, the audit
+of that run finds an entry that vouched for zero. -/
+theorem wrong_only_if_entry_false (w : World) (e : Expr) (l : Label)
+    (h : eval w [] e = .wrong l) : ∃ l', audit w [] e = .wrong l' := by
+  cases same_run_or_false_entry w [] e with
+  | inl same => exact ⟨l, by rw [← same]; exact h⟩
+  | inr found => exact found
+
+/-- **True entries cost nothing.** If the audit finds no false entry, erasing
+the checks changes nothing: the ordinary run is the audited run. -/
+theorem true_entries_same_run (w : World) (e : Expr)
+    (allTrue : ∀ l, audit w [] e ≠ .wrong l) : eval w [] e = audit w [] e := by
+  cases same_run_or_false_entry w [] e with
+  | inl same => exact same
+  | inr found =>
+    cases found with
+    | intro l hl => exact absurd hl (allTrue l)
+
+/-- The audit of a checked program blames only entries of that program's
+ledger. Stated and not yet proved. -/
+theorem audit_blames_own_ledger (w : World) (e : Expr) (τ : Ty)
+    (checked : infer [] e = some τ) (l : Label) (h : audit w [] e = .wrong l) :
+    l ∈ ledger e := by
+  sorry
+
 /-! ## Three ways to write the same script
 
 Each script attempts operation 0 and divides 10 by its output. They differ
@@ -519,5 +609,21 @@ example : eval harsh [] trusting = .wrong 7 := by decide
 example : eval failing [] handled = .val (.nat 0) := by decide
 example : eval failing [] parsed = .val (.nat 0) := by decide
 example : eval failing [] trusting = .val (.nat 0) := by decide
+
+/-! ## A false entry that is never used
+
+This script takes zero as positive under entry 9 and then ignores it. -/
+
+def idleTrust : Expr :=
+  .letE (.assumed 9 (.lit 0)) (.lit 1)
+
+-- The ordinary run never notices. The audit does.
+example : eval kind [] idleTrust = .val (.nat 1) := by decide
+example : audit kind [] idleTrust = .wrong 9 := by decide
+
+-- The audit agrees with the ordinary run where every entry is true, and
+-- finds the same entry where the ordinary run goes wrong.
+example : audit kind [] trusting = .val (.nat 2) := by decide
+example : audit harsh [] trusting = .wrong 7 := by decide
 
 end Proof.Core
