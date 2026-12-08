@@ -1,9 +1,11 @@
 # The goal as a theorem
 
 Status: the definitions and the statement are written in Lean in
-[proof/Proof/Core.lean](../proof/Proof/Core.lean). The main theorem is stated
-and **not yet proved**. Three smaller results are proved from it, so they
-hold only if it does.
+[proof/Proof/Core.lean](../proof/Proof/Core.lean), which builds with Lean
+4.36.0. The main theorem is stated and **not yet proved**. Three smaller
+results are proved from it, so they hold only if it does. Lean reports this
+itself: asked which axioms `never_stuck` rests on, it lists `sorryAx`, its
+name for a missing proof.
 
 The [design note](design-notes.md) sets one goal: a checked script goes wrong
 only in ways it lists. This page says what that means exactly, for a language
@@ -94,7 +96,8 @@ Each script attempts operation 0 and divides 10 by its output.
 | `parsed` | `parse` | empty | yes | 2 | `rejected` | 0, by its own case |
 | `trusting` | `assumed 7` | 7 | no | 2 | `wrong 7` | 0, by its own case |
 
-The Lean file checks every cell of this table.
+The Lean file checks the ledger, the rejection flag and the three outcomes
+of each row. The "evidence from" column can be read off the definitions.
 
 ## What the statement does not say
 
@@ -104,6 +107,10 @@ The Lean file checks every cell of this table.
   and that nothing else can go wrong. It does not relate entries to claims
   with a meaning of their own, such as "this command prints a positive
   number".
+- **A false entry that is never used goes unnoticed.** A number taken on
+  trust may be zero and still count as positive. The run goes wrong only when
+  a `div` uses it. The theorem says nothing about entries that are false and
+  never relied on.
 - **An outcome can still be dropped.** A program may attempt an operation and
   never look at the result. Goal 8 of the design note forbids that, and this
   calculus does not.
