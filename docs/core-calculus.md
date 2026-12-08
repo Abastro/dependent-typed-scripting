@@ -121,9 +121,11 @@ of each row. The "evidence from" column can be read off the definitions.
 
 ## What "an entry turned out false" means
 
-Status of this section: the definitions and the two results marked below are
-stated in Lean and **not yet proved**, and the file has not been compiled
-since they were added.
+Status of this section: all four results below are **proved** in Lean, and
+`#print axioms` lists only `propext` for each. The first and the last both
+come from one lemma, `eval_agrees_audit`: for any environment, the run and
+its audit agree, or the audit ends earlier on an entry of the program's own
+ledger.
 
 The theorem above says that `wrong l` names an entry of the ledger. It does
 not say the entry was false. To say that, the Lean file defines a second way
@@ -134,10 +136,10 @@ cannot stop a run. The audit exists only to say what erasing them costs.
 
 | Result | In words | Status |
 |---|---|---|
-| `same_run_or_false_entry` | The ordinary run and its audit are the same run, unless the audit finds a false entry. | stated |
-| `wrong_only_if_entry_false` | If a run goes wrong, the audit of that run finds an entry that vouched for zero. | follows from the first |
-| `true_entries_same_run` | If the audit finds no false entry, the ordinary run is the audited run. Erasing the checks changed nothing. | follows from the first |
-| `audit_blames_own_ledger` | The audit of a checked program blames only entries of that program's ledger. | stated |
+| `same_run_or_false_entry` | The ordinary run and its audit are the same run, unless the audit finds a false entry. | proved |
+| `wrong_only_if_entry_false` | If a run goes wrong, the audit of that run finds an entry that vouched for zero. | proved, from the first |
+| `true_entries_same_run` | If the audit finds no false entry, the ordinary run is the audited run. Erasing the checks changed nothing. | proved, from the first |
+| `audit_blames_own_ledger` | The audit of a checked program blames only entries of that program's ledger. | proved, with the main theorem |
 
 The audit also catches what the ordinary run misses. A script that takes zero
 as positive under entry 9 and then never divides by it ends normally. Its
@@ -149,8 +151,7 @@ audit ends with `wrong 9`.
    (`eval_ends`), generalised from the empty environment to any well-typed
    one and from the program's ledger to any ledger containing it. `#print
    axioms` lists only `propext`.
-2. Prove the two audit results that are only stated. After that, give
-   entries a meaning apart from the run, such as "this command prints a
+2. Give entries a meaning apart from the run, such as "this command prints a
    positive number", so that an entry can be judged before anything runs.
 3. Add the handle form, whose expansion is already tested in
    [model/handles.py](../model/handles.py).

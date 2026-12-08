@@ -522,11 +522,99 @@ def audit (w : World) : List Val → Expr → Result
       | _ => .stuck
 
 
+/-- The audit agrees with the ordinary run, or ends earlier on an entry of `L`. -/
+def Agrees (L : List Label) (r r' : Result) : Prop :=
+  r = r' ∨ ∃ l ∈ L, r' = .wrong l
+
+/-- Agreement up to `L` is agreement up to any list containing `L`. -/
+theorem Agrees.weaken {L L' r r'} (h : Agrees L r r') (hL : ∀ l ∈ L, l ∈ L') :
+    Agrees L' r r' := by
+  rcases h with h | ⟨l, hl, h⟩
+  · exact .inl h
+  · exact .inr ⟨l, hL l hl, h⟩
+
+/-- Sequencing keeps agreement if both parts agree. -/
+theorem Agrees.andThen {L r r'} {k k' : Val → Result} (h : Agrees L r r')
+    (hk : ∀ v, Agrees L (k v) (k' v)) : Agrees L (r.andThen k) (r'.andThen k') := by
+  rcases h with rfl | ⟨l, hl, rfl⟩
+  · cases r with
+    | val v => exact hk v
+    | rejected => exact .inl rfl
+    | wrong l => exact .inl rfl
+    | stuck => exact .inl rfl
+  · exact .inr ⟨l, hl, rfl⟩
+
+/-- For any environment, the ordinary run and its audit agree, or the audit
+ends earlier on an entry of the program's own ledger. -/
+theorem eval_agrees_audit (w : World) (e : Expr) :
+    ∀ ρ, Agrees (ledger e) (eval w ρ e) (audit w ρ e) := by
+  induction e with
+  | lit n => intro ρ; exact .inl rfl
+  | var i => intro ρ; exact .inl rfl
+  | unit => intro ρ; exact .inl rfl
+  | run k => intro ρ; exact .inl rfl
+  | letE e body ihe ihb =>
+    intro ρ
+    simp only [eval, audit]
+    exact Agrees.andThen ((ihe ρ).weaken fun l h => by simp [ledger, h])
+      fun v => (ihb (v :: ρ)).weaken fun l h => by simp [ledger, h]
+  | parse e ih =>
+    intro ρ
+    simp only [eval, audit]
+    exact Agrees.andThen (ih ρ) fun _ => .inl rfl
+  | tryParse e ih =>
+    intro ρ
+    simp only [eval, audit]
+    exact Agrees.andThen (ih ρ) fun _ => .inl rfl
+  | assumed l e ih =>
+    intro ρ
+    simp only [eval, audit]
+    refine Agrees.andThen ((ih ρ).weaken fun l h => by simp [ledger, h]) fun v => ?_
+    cases v with
+    | nat n =>
+      cases n with
+      | zero => exact .inr ⟨l, by simp [ledger], rfl⟩
+      | succ n => exact .inl rfl
+    | pos n s => exact .inl rfl
+    | unit => exact .inl rfl
+    | inl v => exact .inl rfl
+    | inr v => exact .inl rfl
+  | forget e ih =>
+    intro ρ
+    simp only [eval, audit]
+    exact Agrees.andThen (ih ρ) fun _ => .inl rfl
+  | div a b iha ihb =>
+    intro ρ
+    simp only [eval, audit]
+    exact Agrees.andThen ((iha ρ).weaken fun l h => by simp [ledger, h])
+      fun _ => Agrees.andThen ((ihb ρ).weaken fun l h => by simp [ledger, h])
+        fun _ => .inl rfl
+  | inl e right ih =>
+    intro ρ
+    simp only [eval, audit]
+    exact Agrees.andThen (ih ρ) fun _ => .inl rfl
+  | inr left e ih =>
+    intro ρ
+    simp only [eval, audit]
+    exact Agrees.andThen (ih ρ) fun _ => .inl rfl
+  | caseOf e onLeft onRight ihe ihl ihr =>
+    intro ρ
+    simp only [eval, audit]
+    refine Agrees.andThen ((ihe ρ).weaken fun l h => by simp [ledger, h]) fun v => ?_
+    cases v with
+    | inl v => exact (ihl (v :: ρ)).weaken fun l h => by simp [ledger, h]
+    | inr v => exact (ihr (v :: ρ)).weaken fun l h => by simp [ledger, h]
+    | nat n => exact .inl rfl
+    | pos n s => exact .inl rfl
+    | unit => exact .inl rfl
+
 /-- The ordinary run and its audit are the same run, unless the audit finds
-a false entry. Stated and not yet proved. -/
+a false entry. -/
 theorem same_run_or_false_entry (w : World) (ρ : List Val) (e : Expr) :
     eval w ρ e = audit w ρ e ∨ ∃ l, audit w ρ e = .wrong l := by
-  sorry
+  rcases eval_agrees_audit w e ρ with h | ⟨l, _, h⟩
+  · exact .inl h
+  · exact .inr ⟨l, h⟩
 
 /-- **Going wrong means an entry was false.** If a run goes wrong, the audit
 of that run finds an entry that vouched for zero. -/
@@ -547,11 +635,18 @@ theorem true_entries_same_run (w : World) (e : Expr)
     | intro l hl => exact absurd hl (allTrue l)
 
 /-- The audit of a checked program blames only entries of that program's
-ledger. Stated and not yet proved. -/
+ledger. The run and its audit agree, and the run goes wrong only on its own
+ledger; or the audit stopped early, on an entry of that ledger. -/
 theorem audit_blames_own_ledger (w : World) (e : Expr) (τ : Ty)
     (checked : infer [] e = some τ) (l : Label) (h : audit w [] e = .wrong l) :
     l ∈ ledger e := by
-  sorry
+  rcases eval_agrees_audit w e [] with same | ⟨l', hl', found⟩
+  · have listed := goes_wrong_only_as_listed w e τ checked
+    rw [same, h] at listed
+    exact listed
+  · rw [h] at found
+    cases found
+    exact hl'
 
 /-! ## Three ways to write the same script
 
