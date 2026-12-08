@@ -18,7 +18,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest model
 ```
 
-Expected result: `58 passed`, in about a minute. Most of that time is the
+Expected result: `59 passed`, in about a minute. Most of that time is the
 handle model.
 
 ## The handle model
@@ -31,7 +31,8 @@ handle model.
   each handle it acquired exactly once.
 - `run(core, rng)` executes a core program with random failures, branches and
   loop counts. It raises `Violation` if a handle is used while not open,
-  opened twice, left open at the end, or abandoned out of order.
+  opened twice, left open at the end, or abandoned while a handle acquired
+  after it is still open.
 
 The last two know nothing about the surface rules, so they judge `expand`
 independently.
@@ -44,6 +45,7 @@ independently.
 | blocks built by following the rules are accepted | The rules are not stricter than intended. |
 | switching off a rule lets an unsafe block through | The model has teeth: for each of three rules, removing it lets random search find an unsafe block. |
 | passing an older handle breaks abandon order | The same for a fourth rule, with the unsafe block written out because random search did not find it. |
+| failing with the newest handle breaks abandon order | The same for a fifth rule. Random search missed this one while the rule did not exist; it was found while writing the rules for calls in Lean. |
 | the examples | The backup sketch is accepted and abandons in the right order; a function can return a new handle or give its argument back; thirteen rule-breaking blocks are rejected. |
 
 ### The surface rules as modelled
@@ -53,6 +55,8 @@ independently.
 - `fail` abandons the block's other handles, newest first.
 - A call may be passed only the caller's newest handles. Otherwise the callee
   could abandon a handle older than ones the caller still holds.
+- `fail` may move only the block's oldest handles. Otherwise it abandons a
+  handle and hands a newer one to the caller, which may abandon it second.
 - All `out`s of one call move the same handles, and so do all its `fail`s.
 - A handle given back keeps its place in the order; a new one is the newest.
 - A failed `Publish` returns the handle; a failed `Close` does not.

@@ -220,6 +220,9 @@ class Rules:
     # Without this, a callee can abandon a handle older than ones its caller
     # still holds, which breaks newest-first order across the two blocks.
     call_takes_newest_only: bool = True
+    # Without this, a callee can abandon a handle and hand a newer one to its
+    # caller, which may then abandon the newer one second.
+    fail_gives_oldest_only: bool = True
 
 
 # Handles held at a point in a block, oldest first, each with the nesting
@@ -293,6 +296,8 @@ def expand(block: Body, rules: Rules = Rules()) -> object:
 
             case Fail(gives):
                 moved, kept = split_own(gives)
+                if rules.fail_gives_oldest_only and own[: len(moved)] != list(moved):
+                    raise Rejected(f"fail would abandon {kept} but keep the newer {moved}")
                 core = exits.fail(moved)
                 for name in kept:  # wrapping oldest first puts the newest outermost
                     core = CAbandon(name, core)
@@ -509,12 +514,11 @@ def run(core: object, rng: random.Random) -> None:
     """Run a core program once, with `rng` deciding failures and branches.
 
     Raises Violation if the run touches a handle that is not open, opens one
-    that is already open, ends with a handle still open, or abandons handles
-    in an order other than newest first.
+    that is already open, ends with a handle still open, or abandons a handle
+    while one acquired after it is still open.
     """
     opened_at: dict[str, int] = {}  # open handles and when each was acquired
     clock = count()
-    last_abandoned: list[int] = []  # acquisition times in the current run of abandons
 
     def release(name: str) -> int:
         if name not in opened_at:
@@ -524,8 +528,6 @@ def run(core: object, rng: random.Random) -> None:
     def step(node: object) -> object:
         """Run to a return or to a continue; say which."""
         while True:
-            if not isinstance(node, CAbandon):
-                last_abandoned.clear()
             failed = rng.random() < 0.3
             match node:
                 case CReturn():
@@ -559,9 +561,8 @@ def run(core: object, rng: random.Random) -> None:
                         node = ok
                 case CAbandon(name, rest):
                     acquired = release(name)
-                    if last_abandoned and acquired > last_abandoned[-1]:
+                    if any(other > acquired for other in opened_at.values()):
                         raise Violation("abandoned an older handle before a newer one")
-                    last_abandoned.append(acquired)
                     node = rest
                 case CIf(then, orelse):
                     node = then if rng.random() < 0.5 else orelse

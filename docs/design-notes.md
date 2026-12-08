@@ -323,10 +323,14 @@ sketch by hand bears this out for one script
 Handles cross function boundaries by the same rules. Either exit may move
 handles to the caller in its value, which is how a function returns a handle
 it created or gives its argument back on failure. A call may be passed, by
-value, only the caller's newest handles, so that abandon order stays newest
-first across caller and callee. An [executable model](../model/README.md)
-checks these rules on randomly generated blocks, with loops, branches, nested
-blocks and calls.
+value, only the caller's newest handles, and `fail` may give back only the
+block's oldest handles. Both rules keep abandon order newest first across
+caller and callee: a handle is abandoned only when no handle acquired after it
+is still open. An [executable model](../model/README.md) checks these rules on
+randomly generated blocks, with loops, branches, nested blocks and calls. The
+rule about `fail` was missing until the rules were written out for a proof
+([handle-form.md](handle-form.md)); random testing had not found the block
+that needs it.
 
 Each part has a precedent, but no system read combines a checked must-consume
 success path with a declared, fallible abandon on failure
@@ -482,12 +486,15 @@ imprecision.
   releases every handle. For blocks without loops, nested blocks or calls it
   is proved in Lean ([handle-form.md](handle-form.md)), and that proof is
   bookkeeping: the rules that matter, such as passing a call only the newest
-  handles, do not arise there. For the full form one script has been
+  handles, do not arise there. With calls it is stated in Lean and not yet
+  proved. For the full form one script has been
   expanded by hand, and an executable model has checked several thousand
-  random blocks without finding a counterexample. Handles stored in data,
+  random blocks. That testing missed a block the rules should have refused,
+  which was found only when the rules were written out for the proof.
+  Handles stored in data,
   handles captured by functions passed as arguments, and one handle depending
-  on another are not modelled. Settled by extending the proof to calls, loops
-  and nested blocks. The model showed that the core needs shared
+  on another are not modelled. Settled by proving the statement with calls and
+  adding loops. The model showed that the core needs shared
   continuations, since a plain tree grows exponentially.
 - **Partial failure.** The literature suggests a ladder: stage and publish
   atomically, then idempotent roll-forward, then compensation only where

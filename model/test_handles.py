@@ -234,6 +234,26 @@ def test_passing_an_older_handle_breaks_abandon_order_unless_the_rule_forbids_it
             run(core, random.Random(seed))
 
 
+def test_failing_with_the_newest_handle_breaks_abandon_order_unless_the_rule_forbids_it():
+    # Random search did not find this one either. It was found while writing
+    # the rules for calls in Lean. The callee abandons `a` and hands the newer
+    # `b` to its caller, whose handler then abandons `b`. The detour through
+    # `out` in the handlers is what lets every `fail` of the call move `b`.
+    callee = (
+        Acquire("a", on_failure=(Out(),)),
+        Acquire("b", on_failure=(Close("a", on_failure=(Out(),)), Out())),
+        Fail(gives=("b",)),
+    )
+    block = (Call(callee), Out())
+    with pytest.raises(Rejected):
+        expand(block)
+    core = expand(block, Rules(fail_gives_oldest_only=False))
+    check_linear(core)  # linear all the same: the fault is only in the order
+    with pytest.raises(Violation, match="older handle before a newer"):
+        for seed in range(RUNS_PER_BLOCK):
+            run(core, random.Random(seed))
+
+
 # --- Examples ------------------------------------------------------------------
 
 BACKUP = (
