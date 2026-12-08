@@ -141,15 +141,75 @@ def run : List Bool → List Handle → Plain → Verdict
 
 /-! ## The claim -/
 
+/-- Abandoning everything held, newest first, ends clean. -/
+theorem run_abandonAll (choices : List Bool) :
+    ∀ held : List Handle, run choices held (abandonAll held .done) = .clean
+  | [] => by simp [abandonAll, run]
+  | h :: older => by simp [abandonAll, run, run_abandonAll choices older]
+
+/-- From any held list, the expansion of an accepted block runs clean,
+whatever the choices. -/
+theorem run_expand (b : Block) :
+    ∀ (held : List Handle) (choices : List Bool),
+      accepts held b = true → run choices held (expand held b) = .clean := by
+  induction b with
+  | out =>
+    intro held choices hacc
+    simp [accepts] at hacc
+    subst hacc
+    simp [expand, run]
+  | fail =>
+    intro held choices _
+    exact run_abandonAll choices held
+  | acquire h onFail rest ihf ihr =>
+    intro held choices hacc
+    simp only [accepts, Bool.and_eq_true, Bool.not_eq_true'] at hacc
+    obtain ⟨⟨hn, hf⟩, hr⟩ := hacc
+    simp only [expand, run, hn, Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact ihr _ _ hr
+    · exact ihf _ _ hf
+  | use h onFail rest ihf ihr =>
+    intro held choices hacc
+    simp only [accepts, Bool.and_eq_true] at hacc
+    obtain ⟨⟨hc, hf⟩, hr⟩ := hacc
+    simp only [expand, run, hc, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact ihr _ _ hr
+    · exact ihf _ _ hf
+  | close h onFail rest ihf ihr =>
+    intro held choices hacc
+    simp only [accepts, Bool.and_eq_true] at hacc
+    obtain ⟨⟨hc, hf⟩, hr⟩ := hacc
+    simp only [expand, run, hc, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact ihr _ _ hr
+    · exact ihf _ _ hf
+  | publish h onFail rest ihf ihr =>
+    intro held choices hacc
+    simp only [accepts, Bool.and_eq_true] at hacc
+    obtain ⟨⟨hc, hf⟩, hr⟩ := hacc
+    simp only [expand, run, hc, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact ihr _ _ hr
+    · exact ihf _ _ hf
+  | branch left right ihl ihr =>
+    intro held choices hacc
+    simp only [accepts, Bool.and_eq_true] at hacc
+    simp only [expand, run]
+    split
+    · exact ihl _ _ hacc.1
+    · exact ihr _ _ hacc.2
+
 /-- **Every accepted block releases every handle.** If the surface rules
 accept a block, then every run of its expansion is clean, whichever
 operations fail and whichever way the branches go: no handle is leaked, none
 is used while not held, and abandons go newest first.
 
-Stated and not yet proved. -/
+Proved from `run_expand`, taking nothing held on entry. -/
 theorem accepted_blocks_run_clean (b : Block) (ok : accepts [] b = true)
-    (choices : List Bool) : run choices [] (expand [] b) = .clean := by
-  sorry
+    (choices : List Bool) : run choices [] (expand [] b) = .clean :=
+  run_expand b [] choices ok
 
 /-! ## The backup script of sketch 1
 

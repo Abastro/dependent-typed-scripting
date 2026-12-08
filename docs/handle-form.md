@@ -1,8 +1,9 @@
 # The handle form as a theorem
 
 Status: the definitions, the statement and the examples are written in Lean
-in [proof/Proof/Handles.lean](../proof/Proof/Handles.lean). The theorem is
-**stated and not yet proved**, and the file has not yet been compiled.
+in [proof/Proof/Handles.lean](../proof/Proof/Handles.lean), which builds with
+Lean 4.36.0. The theorem is **proved**, and `#print axioms` lists only
+`propext`, one of Lean's standard axioms.
 
 The [design note](design-notes.md) gives a block two exits, `out` and `fail`,
 and claims they are only surface syntax: a block expands into a plain program
@@ -122,7 +123,10 @@ expansion ends badly:
 
 ## What would come next
 
-1. Compile the file and prove the statement.
+1. Compile the file and prove the statement. Done: by induction on the
+   block, for any list of handles held on entry (`run_expand`), with `fail`
+   handled by a lemma that abandoning everything held ends clean
+   (`run_abandonAll`).
 2. Add calls that move handles, with the newest-handles rule, since that is
    the rule the model had to discover.
 3. Add loops and nested blocks.
