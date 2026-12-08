@@ -1,4 +1,4 @@
-# Design direction: a ledger of discharge modes
+# Design direction: no silent trust
 
 Status: design study. Nothing is implemented or prototyped, so every claim
 below about how the design behaves is an expectation, not a result. Claims
@@ -12,24 +12,42 @@ study. It is cheap to reverse: no code depends on it yet.
 
 ## Summary
 
-Shell scripts fail in ways a type checker could catch, but the languages that
-could catch them either demand full proof or keep no graded account of what
-was left unproved. The proposal is a dependently typed scripting language with
-two fragments, a total one for types, proofs and configuration and an
-effectful one for scripts. An obligation that is not proved is discharged in
-one of three named modes (solved, tested, assumed), each recorded as an axiom
-in a ledger, and a policy per module states which axioms are acceptable.
-Evidence about data that arrives at runtime is not an axiom at all: a checker
-constructs it, and the possibility that the checker rejects is an effect.
-Handles on the outside world are linear, and a block that holds them has two
-exits, one that requires everything to be consumed and one that abandons
-what is held.
+A script depends on things it does not control: its arguments, what a command
+prints, the state of the filesystem, and not being stopped half-way. A shell
+lets a script rely on all of these without saying so, which is why shell
+scripts fail late and part-way with nothing stated in advance.
+
+**The goal** is that a checked script goes wrong only in ways it lists.
+Before it runs, a reader can see that list and decide whether to trust the
+script. The goal is not a correct script. Correctness depends on the world,
+which no checker sees. What a checker can guarantee is that the account is
+complete.
+
+**The principle** is no silent trust. Wherever a script depends on something
+the checker cannot know, the author does one of two things. They *handle* it,
+as a case in the program: a failed operation is a value, and bad input is a
+typed rejection. Or they *assume* it, as a named entry in a ledger that
+records how far the claim was established. A policy per module states how
+much may be assumed. There is no third option, and the language does neither
+one implicitly.
+
+The rest of the design is the machinery for those two options. The language
+is dependently typed with two fragments, a total one for types, proofs and
+configuration and an effectful one for scripts. An obligation that is not
+proved is discharged in one of three named modes (solved, tested, assumed),
+each recorded as an axiom in the ledger. Evidence about data that arrives at
+runtime is not an axiom at all: a checker constructs it, and the possibility
+that the checker rejects is an effect. Handles on the outside world are
+linear, and a block that holds them has two exits, one that requires
+everything to be consumed and one that abandons what is held.
 
 We found no system that combines these parts, but each part has a precedent
 (PA §1), so this is a recombination and should be judged as one. The cost is a
 new language with a dependent core, an effect discipline, hand-written
 declarations for external commands, and scripts longer than their shell
-equivalents.
+equivalents. The principle makes the list complete. It does not make it short:
+a ledger that is mostly assumed entries says little, so the design depends on
+good declarations being cheap to write.
 
 ## Problem
 
@@ -66,7 +84,8 @@ enforce are binary flags (PA §1).
 
 ## Goals
 
-A design meets the goals if:
+The goal is that a checked script goes wrong only in ways it lists. A design
+meets it if:
 
 1. A property of a script can be stated in its types and left unproved, and the
    script still runs.
@@ -82,12 +101,42 @@ A design meets the goals if:
    no effects.
 7. Adding the script fragment does not change what is provable in the total
    fragment.
+8. An outcome of an operation on the world cannot be dropped: the script does
+   not check unless every outcome is given a case.
+9. The list is complete. When a checked script fails at run time, the cause
+   is a case the script handles, a ledger entry that turned out false, or an
+   event this note names as out of scope.
+
+Goals 1 to 4 serve the "assume" side of the principle and goal 8 the "handle"
+side. Goal 9 is the claim that the two together leave nothing out. Goals 5 to
+7 keep the result usable.
 
 Target uses, in order: shell-style automation, then configuration.
 
 Out of scope: brevity; competing with shells for interactive one-liners;
 proving that operations on the outside world succeed; behaviour when the
 process is killed; performance.
+
+### Where the design still trusts silently
+
+The principle is also the test for what is missing. Each item below is
+something a script relies on that the design neither makes it handle nor
+records in the ledger, so goal 9 does not yet hold.
+
+| The script silently trusts that | Where this is discussed |
+|---|---|
+| it is not stopped half-way | "Interruption" and "Partial failure" under risks; [rerun-safety.md](rerun-safety.md) |
+| a command returns in time, and a failed step is not worth trying again | "The process boundary" under risks |
+| the installed tool is the version its declaration describes | "The process boundary" under risks |
+| a command it started ends when the script does | "The process boundary" under risks |
+| no second copy of the script is running | "The process boundary" under risks |
+| a result that carries no handle was looked at | "The process boundary" under risks; needed for goal 8 |
+
+The evidence for which of these matter most is in
+[research/shell-practice.md](research/shell-practice.md). Being stopped is
+listed as out of scope above, and it is also the first row here. That is a
+contradiction to settle: either the list of out-of-scope events names it
+plainly as something every ledger carries, or the rerun proposal is adopted.
 
 ## Design
 
