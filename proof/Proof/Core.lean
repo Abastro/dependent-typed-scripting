@@ -1,0 +1,329 @@
+/-!
+# A tiny calculus for "no silent trust"
+
+The design note's goal is that a checked script goes wrong only in ways it
+lists. This file states that goal as a theorem about a calculus small enough
+to read in one sitting. `docs/core-calculus.md` explains it in prose.
+
+The calculus has one piece of evidence, "this number is positive", standing
+for every property a real script would track. A program can obtain it in
+three ways, which are the options the design gives an author:
+
+* `parse` checks the number and rejects the run if the check fails;
+* `tryParse` checks the number and returns the answer as data;
+* `assumed l` does not check, and records ledger entry `l` instead.
+
+`div` is the one operation that needs the evidence. Dividing by a number
+that an entry wrongly claimed to be positive is how a run goes wrong.
+
+Nothing here models handles, phases, loops or a process being stopped.
+-/
+
+namespace Proof.Core
+
+/-- The name of a ledger entry. -/
+abbrev Label := Nat
+
+inductive Ty where
+  | nat
+  | pos
+  | unit
+  | sum (a b : Ty)
+  deriving DecidableEq, Repr
+
+/-- Programs. Variables are de Bruijn indices: `var 0` is the nearest binder. -/
+inductive Expr where
+  | lit (n : Nat)
+  | var (i : Nat)
+  | letE (e body : Expr)
+  | unit
+  /-- Attempt operation `k` on the world. The outcome is data:
+  `inl code` for a failure, `inr output` for a success. -/
+  | run (k : Nat)
+  /-- Check that a number is positive; reject the run if it is not. -/
+  | parse (e : Expr)
+  /-- Check that a number is positive; `inl ()` if not, `inr evidence` if so. -/
+  | tryParse (e : Expr)
+  /-- Take a number as positive on the word of ledger entry `l`. -/
+  | assumed (l : Label) (e : Expr)
+  /-- Drop the evidence and keep the number. -/
+  | forget (e : Expr)
+  /-- Divide a number by a positive number. -/
+  | div (a b : Expr)
+  | inl (e : Expr) (right : Ty)
+  | inr (left : Ty) (e : Expr)
+  /-- Both branches bind the payload as `var 0`. -/
+  | caseOf (e onLeft onRight : Expr)
+  deriving Repr
+
+/-- Runtime values. A positive number remembers where its evidence came
+from: `none` if a check produced it, `some l` if entry `l` was taken on
+trust. The design erases this; it is kept here so that a run that goes wrong
+can name the entry at fault. -/
+inductive Val where
+  | nat (n : Nat)
+  | pos (n : Nat) (source : Option Label)
+  | unit
+  | inl (v : Val)
+  | inr (v : Val)
+  deriving DecidableEq, Repr
+
+/-- The outside world: what attempting operation `k` yields. The theorem
+quantifies over every world, so the script knows nothing about it. -/
+abbrev World := Nat → Except Nat Nat
+
+/-- How a run ends. -/
+inductive Result where
+  /-- Normally, with a value. A failed world operation ends here too, since
+  its failure is data. -/
+  | val (v : Val)
+  /-- A `parse` rejected its input. -/
+  | rejected
+  /-- An operation relied on entry `l`, and what `l` claimed was false. -/
+  | wrong (l : Label)
+  /-- No rule applies. This is the outcome the theorem rules out. -/
+  | stuck
+  deriving DecidableEq, Repr
+
+def Result.andThen (r : Result) (k : Val → Result) : Result :=
+  match r with
+  | .val v => k v
+  | .rejected => .rejected
+  | .wrong l => .wrong l
+  | .stuck => .stuck
+
+/-- Run a program in a world. There are no loops, so every run ends. -/
+def eval (w : World) : List Val → Expr → Result
+  | _, .lit n => .val (.nat n)
+  | ρ, .var i =>
+    match ρ[i]? with
+    | some v => .val v
+    | none => .stuck
+  | ρ, .letE e body => (eval w ρ e).andThen fun v => eval w (v :: ρ) body
+  | _, .unit => .val .unit
+  | _, .run k =>
+    match w k with
+    | .ok output => .val (.inr (.nat output))
+    | .error code => .val (.inl (.nat code))
+  | ρ, .parse e =>
+    (eval w ρ e).andThen fun
+      | .nat 0 => .rejected
+      | .nat (n + 1) => .val (.pos (n + 1) none)
+      | _ => .stuck
+  | ρ, .tryParse e =>
+    (eval w ρ e).andThen fun
+      | .nat 0 => .val (.inl .unit)
+      | .nat (n + 1) => .val (.inr (.pos (n + 1) none))
+      | _ => .stuck
+  | ρ, .assumed l e =>
+    (eval w ρ e).andThen fun
+      | .nat n => .val (.pos n (some l))
+      | _ => .stuck
+  | ρ, .forget e =>
+    (eval w ρ e).andThen fun
+      | .pos n _ => .val (.nat n)
+      | _ => .stuck
+  | ρ, .div a b =>
+    (eval w ρ a).andThen fun va =>
+      (eval w ρ b).andThen fun vb =>
+        match va, vb with
+        | .nat _, .pos 0 (some l) => .wrong l
+        | .nat m, .pos (n + 1) _ => .val (.nat (m / (n + 1)))
+        | _, _ => .stuck
+  | ρ, .inl e _ => (eval w ρ e).andThen fun v => .val (.inl v)
+  | ρ, .inr _ e => (eval w ρ e).andThen fun v => .val (.inr v)
+  | ρ, .caseOf e onLeft onRight =>
+    (eval w ρ e).andThen fun
+      | .inl v => eval w (v :: ρ) onLeft
+      | .inr v => eval w (v :: ρ) onRight
+      | _ => .stuck
+
+/-- The type checker. `none` means the program is not accepted. -/
+def infer : List Ty → Expr → Option Ty
+  | _, .lit _ => some .nat
+  | Γ, .var i => Γ[i]?
+  | Γ, .letE e body => do
+    let a ← infer Γ e
+    infer (a :: Γ) body
+  | _, .unit => some .unit
+  | _, .run _ => some (.sum .nat .nat)
+  | Γ, .parse e => do
+    let a ← infer Γ e
+    if a = .nat then some .pos else none
+  | Γ, .tryParse e => do
+    let a ← infer Γ e
+    if a = .nat then some (.sum .unit .pos) else none
+  | Γ, .assumed _ e => do
+    let a ← infer Γ e
+    if a = .nat then some .pos else none
+  | Γ, .forget e => do
+    let a ← infer Γ e
+    if a = .pos then some .nat else none
+  | Γ, .div a b => do
+    let ta ← infer Γ a
+    let tb ← infer Γ b
+    if ta = .nat ∧ tb = .pos then some .nat else none
+  | Γ, .inl e right => do
+    let a ← infer Γ e
+    some (.sum a right)
+  | Γ, .inr left e => do
+    let b ← infer Γ e
+    some (.sum left b)
+  | Γ, .caseOf e onLeft onRight => do
+    let t ← infer Γ e
+    match t with
+    | .sum a b =>
+      let tl ← infer (a :: Γ) onLeft
+      let tr ← infer (b :: Γ) onRight
+      if tl = tr then some tl else none
+    | _ => none
+
+/-- The ledger of a program: every entry it takes on trust. It is read off
+the program text before anything runs. -/
+def ledger : Expr → List Label
+  | .lit _ => []
+  | .var _ => []
+  | .letE e body => ledger e ++ ledger body
+  | .unit => []
+  | .run _ => []
+  | .parse e => ledger e
+  | .tryParse e => ledger e
+  | .assumed l e => l :: ledger e
+  | .forget e => ledger e
+  | .div a b => ledger a ++ ledger b
+  | .inl e _ => ledger e
+  | .inr _ e => ledger e
+  | .caseOf e onLeft onRight => ledger e ++ ledger onLeft ++ ledger onRight
+
+/-- Whether a program contains a `parse`, and so may reject its input. In
+the design this is the abort effect in the program's type. -/
+def mayReject : Expr → Bool
+  | .lit _ => false
+  | .var _ => false
+  | .letE e body => mayReject e || mayReject body
+  | .unit => false
+  | .run _ => false
+  | .parse _ => true
+  | .tryParse e => mayReject e
+  | .assumed _ e => mayReject e
+  | .forget e => mayReject e
+  | .div a b => mayReject a || mayReject b
+  | .inl e _ => mayReject e
+  | .inr _ e => mayReject e
+  | .caseOf e onLeft onRight => mayReject e || mayReject onLeft || mayReject onRight
+
+/-- A value is what its type says, given the entries in `L`. Evidence from
+a check is true. Evidence taken on trust may be false, but then it names an
+entry of `L`. -/
+inductive ValOk (L : List Label) : Val → Ty → Prop where
+  | nat (n : Nat) : ValOk L (.nat n) .nat
+  | checked (n : Nat) (h : 0 < n) : ValOk L (.pos n none) .pos
+  | trusted (n : Nat) (l : Label) (h : l ∈ L) : ValOk L (.pos n (some l)) .pos
+  | unit : ValOk L .unit .unit
+  | inl (v : Val) (a b : Ty) (h : ValOk L v a) : ValOk L (.inl v) (.sum a b)
+  | inr (v : Val) (a b : Ty) (h : ValOk L v b) : ValOk L (.inr v) (.sum a b)
+
+/-- The ways a run of `e` may end, according to what `e` lists. -/
+def Listed (e : Expr) (τ : Ty) : Result → Prop
+  | .val v => ValOk (ledger e) v τ
+  | .rejected => mayReject e = true
+  | .wrong l => l ∈ ledger e
+  | .stuck => False
+
+/-- **The goal.** A checked program, run in any world, ends in a way it
+lists: with a value of its type, with a rejection if it contains a `parse`,
+or by going wrong on an entry of its own ledger. It never gets stuck.
+
+Stated and not yet proved. -/
+theorem goes_wrong_only_as_listed (w : World) (e : Expr) (τ : Ty)
+    (checked : infer [] e = some τ) : Listed e τ (eval w [] e) := by
+  sorry
+
+/-- A program that takes nothing on trust never goes wrong. -/
+theorem empty_ledger_never_wrong (w : World) (e : Expr) (τ : Ty)
+    (checked : infer [] e = some τ) (empty : ledger e = []) (l : Label) :
+    eval w [] e ≠ .wrong l := by
+  intro h
+  have listed := goes_wrong_only_as_listed w e τ checked
+  rw [h] at listed
+  have mem : l ∈ ledger e := listed
+  rw [empty] at mem
+  simp at mem
+
+/-- A program without `parse` never rejects. -/
+theorem no_parse_never_rejects (w : World) (e : Expr) (τ : Ty)
+    (checked : infer [] e = some τ) (noParse : mayReject e = false) :
+    eval w [] e ≠ .rejected := by
+  intro h
+  have listed := goes_wrong_only_as_listed w e τ checked
+  rw [h] at listed
+  have may : mayReject e = true := listed
+  rw [noParse] at may
+  simp at may
+
+/-- A checked program never reaches a state with no rule. -/
+theorem never_stuck (w : World) (e : Expr) (τ : Ty)
+    (checked : infer [] e = some τ) : eval w [] e ≠ .stuck := by
+  intro h
+  have listed := goes_wrong_only_as_listed w e τ checked
+  rw [h] at listed
+  exact listed
+
+/-! ## Three ways to write the same script
+
+Each script attempts operation 0 and divides 10 by its output. They differ
+only in how they come by the evidence that the output is positive. -/
+
+/-- Handle: check the output and give a case for each answer. -/
+def handled : Expr :=
+  .caseOf (.run 0)
+    (.lit 0)
+    (.caseOf (.tryParse (.var 0))
+      (.lit 0)
+      (.div (.lit 10) (.var 0)))
+
+/-- Handle by rejection: check the output and stop the run if it is bad. -/
+def parsed : Expr :=
+  .caseOf (.run 0)
+    (.lit 0)
+    (.div (.lit 10) (.parse (.var 0)))
+
+/-- Assume: take the output as positive under ledger entry 7. -/
+def trusting : Expr :=
+  .caseOf (.run 0)
+    (.lit 0)
+    (.div (.lit 10) (.assumed 7 (.var 0)))
+
+/-- A world where operation 0 succeeds with output 5. -/
+def kind : World := fun _ => .ok 5
+
+/-- A world where operation 0 succeeds with output 0. -/
+def harsh : World := fun _ => .ok 0
+
+/-- A world where operation 0 fails with code 2. -/
+def failing : World := fun _ => .error 2
+
+-- All three are accepted, and what each lists differs.
+example : infer [] handled = some .nat := by decide
+example : infer [] parsed = some .nat := by decide
+example : infer [] trusting = some .nat := by decide
+example : ledger handled = [] ∧ mayReject handled = false := by decide
+example : ledger parsed = [] ∧ mayReject parsed = true := by decide
+example : ledger trusting = [7] ∧ mayReject trusting = false := by decide
+
+-- In a kind world they agree.
+example : eval kind [] handled = .val (.nat 2) := by decide
+example : eval kind [] parsed = .val (.nat 2) := by decide
+example : eval kind [] trusting = .val (.nat 2) := by decide
+
+-- In a harsh world each ends in the way it listed.
+example : eval harsh [] handled = .val (.nat 0) := by decide
+example : eval harsh [] parsed = .rejected := by decide
+example : eval harsh [] trusting = .wrong 7 := by decide
+
+-- A failed operation is data in all three.
+example : eval failing [] handled = .val (.nat 0) := by decide
+example : eval failing [] parsed = .val (.nat 0) := by decide
+example : eval failing [] trusting = .val (.nat 0) := by decide
+
+end Proof.Core

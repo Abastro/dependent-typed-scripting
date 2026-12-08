@@ -111,6 +111,10 @@ Goals 1 to 4 serve the "assume" side of the principle and goal 8 the "handle"
 side. Goal 9 is the claim that the two together leave nothing out. Goals 5 to
 7 keep the result usable.
 
+Goal 9 is written out as a theorem about a small calculus in
+[core-calculus.md](core-calculus.md), with the definitions in Lean. It is
+stated there and not yet proved.
+
 Target uses, in order: shell-style automation, then configuration.
 
 Out of scope: brevity; competing with shells for interactive one-liners;

@@ -1,1 +1,1 @@
-import Proof.Basic
+import Proof.Core
