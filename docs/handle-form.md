@@ -5,8 +5,11 @@ their handles to themselves, is in
 [proof/Proof/Handles.lean](../proof/Proof/Handles.lean) and is **proved**;
 `#print axioms` lists only `propext`, one of Lean's standard axioms. The
 second, for blocks that call each other and move handles, is in
-[proof/Proof/Calls.lean](../proof/Proof/Calls.lean) and is **stated and not
-yet proved**; that file has not yet been compiled.
+[proof/Proof/Calls.lean](../proof/Proof/Calls.lean) and is also **proved**.
+Both files build with Lean 4.36.0. For the second, `#print axioms` lists
+Lean's three standard axioms, `propext`, `Classical.choice` and
+`Quot.sound`; the last two come from a library lemma about removing an
+element from a joined list, not from anything in the proof.
 
 The [design note](design-notes.md) gives a block two exits, `out` and `fail`,
 and claims they are only surface syntax: a block expands into a plain program
@@ -203,5 +206,9 @@ within three thousand scripts.
 1. Prove the statement without calls. Done: by induction on the block, for
    any list of handles held on entry (`run_expand`), with `fail` handled by
    a lemma that abandoning everything held ends clean (`run_abandonAll`).
-2. Compile `Calls.lean` and prove the statement with calls.
+2. Compile `Calls.lean` and prove the statement with calls. Done: by
+   induction on the block (`run_expand`), for any handles owned and any
+   older handles around, given that both exits continue cleanly with what
+   the contract gives; a call is the body's case of the same lemma, with the
+   caller's `rest` and `onFail` as its exits.
 3. Add loops.

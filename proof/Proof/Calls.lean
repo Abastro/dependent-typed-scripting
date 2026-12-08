@@ -132,16 +132,105 @@ def expandScript (b : Block) : Plain :=
 
 /-! ## The claim -/
 
+/-- Abandoning the newest handles in order leaves the older ones held. -/
+theorem run_abandonAll_append (choices : List Bool) (k : Plain) (rest : List Handle) :
+    ∀ ab : List Handle, run choices (ab ++ rest) (abandonAll ab k) = run choices rest k
+  | [] => by simp [abandonAll]
+  | h :: ab => by simp [abandonAll, run, run_abandonAll_append choices k rest ab]
+
+/-- From any handles owned and any older handles around, the expansion of an
+accepted block runs clean, provided both exits continue cleanly with what
+the contract gives. -/
+theorem run_expand (b : Block) :
+    ∀ (own outer outGives failGives : List Handle) (afterOut afterFail : Plain)
+      (choices : List Bool),
+      accepts own outer outGives failGives b = true →
+      (∀ c, run c (outGives ++ outer) afterOut = .clean) →
+      (∀ c, run c (failGives ++ outer) afterFail = .clean) →
+      run choices (own ++ outer) (expand own failGives afterOut afterFail b) = .clean := by
+  induction b with
+  | out =>
+    intro own outer outGives failGives afterOut afterFail choices hacc hout _
+    simp only [accepts, beq_iff_eq] at hacc
+    subst hacc
+    exact hout choices
+  | fail =>
+    intro own outer outGives failGives afterOut afterFail choices hacc _ hfail
+    simp only [accepts, beq_iff_eq] at hacc
+    have e := congrArg (· ++ outer) hacc
+    simp only [expand]
+    rw [e, List.append_assoc, run_abandonAll_append]
+    exact hfail choices
+  | acquire h onFail rest ihf ihr =>
+    intro own outer outGives failGives afterOut afterFail choices hacc hout hfail
+    simp only [accepts, Bool.and_eq_true, Bool.not_eq_true'] at hacc
+    obtain ⟨⟨hn, hf⟩, hr⟩ := hacc
+    simp only [expand, run, hn, Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact ihr (h :: own) _ _ _ _ _ _ hr hout hfail
+    · exact ihf own _ _ _ _ _ _ hf hout hfail
+  | use h onFail rest ihf ihr =>
+    intro own outer outGives failGives afterOut afterFail choices hacc hout hfail
+    simp only [accepts, Bool.and_eq_true] at hacc
+    obtain ⟨⟨hc, hf⟩, hr⟩ := hacc
+    simp only [expand, run, hc, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact ihr own _ _ _ _ _ _ hr hout hfail
+    · exact ihf own _ _ _ _ _ _ hf hout hfail
+  | close h onFail rest ihf ihr =>
+    intro own outer outGives failGives afterOut afterFail choices hacc hout hfail
+    simp only [accepts, Bool.and_eq_true] at hacc
+    obtain ⟨⟨hc, hf⟩, hr⟩ := hacc
+    have hm : h ∈ own := by simpa using hc
+    have hc' : (own ++ outer).contains h = true := by simp [hm]
+    simp only [expand, run, hc', Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+      List.erase_append_left outer hm]
+    split
+    · exact ihr (own.erase h) _ _ _ _ _ _ hr hout hfail
+    · exact ihf (own.erase h) _ _ _ _ _ _ hf hout hfail
+  | publish h onFail rest ihf ihr =>
+    intro own outer outGives failGives afterOut afterFail choices hacc hout hfail
+    simp only [accepts, Bool.and_eq_true] at hacc
+    obtain ⟨⟨hc, hf⟩, hr⟩ := hacc
+    have hm : h ∈ own := by simpa using hc
+    have hc' : (own ++ outer).contains h = true := by simp [hm]
+    simp only [expand, run, hc', Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+      List.erase_append_left outer hm]
+    split
+    · exact ihr (own.erase h) _ _ _ _ _ _ hr hout hfail
+    · exact ihf own _ _ _ _ _ _ hf hout hfail
+  | branch left right ihl ihr =>
+    intro own outer outGives failGives afterOut afterFail choices hacc hout hfail
+    simp only [accepts, Bool.and_eq_true] at hacc
+    simp only [expand, run]
+    split
+    · exact ihl own _ _ _ _ _ _ hacc.1 hout hfail
+    · exact ihr own _ _ _ _ _ _ hacc.2 hout hfail
+  | call takes calleeOut calleeFail body onFail rest ihb ihf ihr =>
+    intro own outer outGives failGives afterOut afterFail choices hacc hout hfail
+    simp only [accepts, Bool.and_eq_true, beq_iff_eq] at hacc
+    obtain ⟨⟨⟨hown, hb⟩, hf⟩, hr⟩ := hacc
+    have e := congrArg (· ++ outer) hown
+    simp only [expand]
+    rw [e, List.append_assoc]
+    refine ihb takes _ _ _ _ _ _ hb (fun c => ?_) (fun c => ?_)
+    · rw [← List.append_assoc]
+      exact ihr _ _ _ _ _ _ _ hr hout hfail
+    · rw [← List.append_assoc]
+      exact ihf _ _ _ _ _ _ _ hf hout hfail
+
 /-- **Every accepted script releases every handle, newest first.** If the
 surface rules accept a script, then every run of its expansion is clean,
 whichever operations fail and whichever way the branches go. In particular a
 handle is abandoned only when no handle acquired after it is still open,
 across callers and callees.
 
-Stated and not yet proved. -/
+Proved from `run_expand`, starting owning nothing, with nothing around
+and nothing to give. -/
 theorem accepted_scripts_run_clean (b : Block) (ok : acceptsScript b = true)
-    (choices : List Bool) : run choices [] (expandScript b) = .clean := by
-  sorry
+    (choices : List Bool) : run choices [] (expandScript b) = .clean :=
+  run_expand b [] [] [] [] .done .done choices ok
+    (fun _ => by simp [run]) (fun _ => by simp [run])
 
 /-! ## A function that returns a handle it created
 
