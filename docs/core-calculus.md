@@ -153,5 +153,6 @@ audit ends with `wrong 9`.
    axioms` lists only `propext`.
 2. Give entries a meaning apart from the run, such as "this command prints a
    positive number", so that an entry can be judged before anything runs.
-3. Add the handle form, whose expansion is already tested in
-   [model/handles.py](../model/handles.py).
+3. Join this calculus with the handle form. The handle form is stated on its
+   own in [handle-form.md](handle-form.md) and proved for its simplest
+   blocks. There a handle is only a name, and here there are no handles.

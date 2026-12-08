@@ -2,8 +2,9 @@
 
 Status: design study. Nothing is implemented, so every claim below about how
 the design behaves is an expectation, not a result. Two claims have been
-tested on executable models ([model/](../model/README.md)), and the goal has
-been proved for a small calculus ([core-calculus.md](core-calculus.md)). Claims
+tested on executable models ([model/](../model/README.md)). The goal has been
+proved for a small calculus ([core-calculus.md](core-calculus.md)), and the
+handle form for its simplest blocks ([handle-form.md](handle-form.md)). Claims
 about other systems rest on [research/prior-art.md](research/prior-art.md), cited here by
 section as "PA §n"; that report says which sources were read and which were
 not.
@@ -476,14 +477,18 @@ imprecision.
 - **Explicit transport under axioms.** If common scripts need many manual
   transports, the erased-axiom rule is too costly. Settled by sketching real
   scripts.
-- **The handle form is unproved.** The claim is that every block the surface
-  rules accept expands to a well-typed linear program. One script has been
+- **The handle form is proved only for the simplest blocks.** The claim is
+  that every block the surface rules accept expands to a plain program that
+  releases every handle. For blocks without loops, nested blocks or calls it
+  is proved in Lean ([handle-form.md](handle-form.md)), and that proof is
+  bookkeeping: the rules that matter, such as passing a call only the newest
+  handles, do not arise there. For the full form one script has been
   expanded by hand, and an executable model has checked several thousand
   random blocks without finding a counterexample. Handles stored in data,
   handles captured by functions passed as arguments, and one handle depending
-  on another are not modelled. Settled by a mechanised proof of the
-  expansion. The model showed that the core needs shared continuations, since
-  a plain tree grows exponentially.
+  on another are not modelled. Settled by extending the proof to calls, loops
+  and nested blocks. The model showed that the core needs shared
+  continuations, since a plain tree grows exponentially.
 - **Partial failure.** The literature suggests a ladder: stage and publish
   atomically, then idempotent roll-forward, then compensation only where
   neither applies (PA §6). The handle form gives staging for system-backed

@@ -109,10 +109,18 @@ expansion ends badly:
   out, and a core with shared continuations. Those are where the model found
   its real rules, such as "a call may be passed only the caller's newest
   handles". None of that is stated in Lean yet.
-- **The expansion and the rules read the same list.** Both `accepts` and
-  `expand` track the handles held, so the proof is expected to be short. The
-  content is in the judge being separate: it would catch an expansion that
-  abandoned in the wrong order or forgot a handle that came back.
+- **The proof is bookkeeping.** `accepts`, `expand` and `run` all keep the
+  list of handles held in the same way: add on acquire, remove on close and
+  on a successful publish. The proof shows that the three agree, and it is
+  two short inductions. So a mistake made the same way in all three, such as
+  the wrong answer to "is the handle gone after a failed close", would not
+  be caught. Which operations consume a handle, and when, is taken as given
+  here. In the design it comes from each operation's declaration.
+- **Abandon order cannot go wrong in this fragment.** `fail` abandons what
+  the block holds in the order the block holds it, so the verdict
+  `outOfOrder` is out of reach by construction. The newest-first rule only
+  has something to forbid once a call can take some handles away from its
+  caller, which is item 2 below.
 - **Handles carry no data.** A handle is a name. The plain program is not
   typed, and nothing says what an operation computes.
 - **Abandoning always releases.** In the design an abandon can itself fail,
