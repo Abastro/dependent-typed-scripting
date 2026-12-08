@@ -4,7 +4,7 @@ Status: design study. Nothing is implemented, so every claim below about how
 the design behaves is an expectation, not a result. Two claims have been
 tested on executable models ([model/](../model/README.md)). The goal has been
 proved for a small calculus ([core-calculus.md](core-calculus.md)), and the
-handle form for its simplest blocks ([handle-form.md](handle-form.md)). Claims
+handle form for blocks without loops ([handle-form.md](handle-form.md)). Claims
 about other systems rest on [research/prior-art.md](research/prior-art.md), cited here by
 section as "PA §n"; that report says which sources were read and which were
 not.
@@ -481,21 +481,18 @@ imprecision.
 - **Explicit transport under axioms.** If common scripts need many manual
   transports, the erased-axiom rule is too costly. Settled by sketching real
   scripts.
-- **The handle form is proved only for the simplest blocks.** The claim is
-  that every block the surface rules accept expands to a plain program that
-  releases every handle. For blocks without loops, nested blocks or calls it
-  is proved in Lean ([handle-form.md](handle-form.md)), and that proof is
-  bookkeeping: the rules that matter, such as passing a call only the newest
-  handles, do not arise there. With calls it is stated in Lean and not yet
-  proved. For the full form one script has been
-  expanded by hand, and an executable model has checked several thousand
-  random blocks. That testing missed a block the rules should have refused,
-  which was found only when the rules were written out for the proof.
-  Handles stored in data,
-  handles captured by functions passed as arguments, and one handle depending
-  on another are not modelled. Settled by proving the statement with calls and
-  adding loops. The model showed that the core needs shared
-  continuations, since a plain tree grows exponentially.
+- **The handle form is proved without loops.** The claim is that every block
+  the surface rules accept expands to a plain program that releases every
+  handle, and abandons a handle only when no newer one is open. It is proved
+  in Lean for blocks with branches, nested blocks and calls that move handles
+  ([handle-form.md](handle-form.md)). Loops are covered only by the
+  executable model, which tests several thousand random blocks. That testing
+  missed a block the rules should have refused, which was found only when
+  the rules were written out for the proof, so the model's verdict on loops
+  is weaker than it looked. Handles stored in data, handles captured by
+  functions passed as arguments, and one handle depending on another are in
+  neither. Settled by adding loops to the proof. The model showed that the
+  core needs shared continuations, since a plain tree grows exponentially.
 - **Partial failure.** The literature suggests a ladder: stage and publish
   atomically, then idempotent roll-forward, then compensation only where
   neither applies (PA §6). The handle form gives staging for system-backed
