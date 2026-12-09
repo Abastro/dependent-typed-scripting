@@ -1,0 +1,34 @@
+name: scripts-in-lean
+
+on:
+  push:
+    branches: [main, design-notes]
+    paths: ["scripts-in-lean/**", ".github/workflows/scripts-in-lean.yml"]
+  pull_request:
+    paths: ["scripts-in-lean/**", ".github/workflows/scripts-in-lean.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses SHA-256 object names, which actions/checkout
+      # cannot fetch: it starts from a SHA-1 repository.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth=1 origin "+${GITHUB_REF}:refs/remotes/origin/checked"
+          git checkout --quiet --detach refs/remotes/origin/checked
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: scripts-in-lean
+          use-github-cache: false
+      - name: Planted faults are refused
+        run: ./scripts-in-lean/check.sh
