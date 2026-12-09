@@ -436,7 +436,9 @@ commands have declarations.
 and Idris 2 can run scripts and Lean lists the axioms a definition uses. They
 lack graded modes and a declared policy, so goals 2 and 3 are met only in
 part or by convention. This is the strongest alternative, and a library or
-front-end on one of them may be the right way to build the proposal.
+front-end on one of them may be the right way to build the proposal. A first
+step of that kind is in [scripts-in-lean/](../scripts-in-lean/README.md): a
+script as data in Lean, with one contract proved.
 
 **Analyse existing shell scripts.** Recent work checks unmodified POSIX shell
 against per-command specifications and finds most bugs in its benchmarks

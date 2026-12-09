@@ -1,0 +1,5 @@
+name = "scripts-in-lean"
+defaultTargets = ["ScriptsInLean"]
+
+[[lean_lib]]
+name = "ScriptsInLean"

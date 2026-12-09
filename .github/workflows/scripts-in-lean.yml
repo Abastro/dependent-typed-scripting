@@ -1,0 +1,23 @@
+name: scripts-in-lean
+
+on:
+  push:
+    branches: [main, design-notes]
+    paths: ["scripts-in-lean/**", ".github/workflows/scripts-in-lean.yml"]
+  pull_request:
+    paths: ["scripts-in-lean/**", ".github/workflows/scripts-in-lean.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: scripts-in-lean
+          use-github-cache: false
+      - name: Planted faults are refused
+        run: ./scripts-in-lean/check.sh
