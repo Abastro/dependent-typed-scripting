@@ -7,7 +7,9 @@ library on an existing dependently typed language" as its strongest
 alternative. This is the smallest form of it.
 
 Status: one script, the dump stage of a nightly backup, with two
-guarantees proved. Nothing here runs against a real machine yet.
+guarantees proved. It compiles to a program, `dump-stage`, that runs the
+proved script with real processes. That program has been run against
+stand-in programs only, not against a real database or backup store.
 
 ## Run the checks
 
@@ -20,7 +22,7 @@ cd scripts-in-lean
 ```
 
 Expected result: the build succeeds, three lines say `refused as planted`,
-and the last line is `all checks passed`. The `scripts-in-lean` workflow
+six say `as expected`, and the last line is `all checks passed`. The `scripts-in-lean` workflow
 runs the same script on every pull request that touches this directory.
 
 ## How a script is written
@@ -77,6 +79,20 @@ system uses the script.
 - The handler given to `Script.execute` performs the commands that the
   hypotheses describe, and compiled Lean follows the tree.
 
+## Run the script
+
+```
+lake build dump-stage
+.lake/build/bin/dump-stage <dump program> <snapshot program> <report program> \
+  <name:staging:published>...
+```
+
+The dump program is started once per database with the name as its
+argument, and its output goes to the staging file. The report program
+gets the failure as its argument. The exit status is 0 for a snapshot, 1
+for a failure that was reported, 2 for a failure whose report did not
+arrive, and 64 for arguments that are refused.
+
 ## How a broken script or a hollow proof is caught
 
 Each kind of fault has a fixture, and the build fails if a fixture stops
@@ -100,8 +116,13 @@ to accept it.
 - **A contract that is weakened.** Someone can edit `EndingIsTrue` or
   `ToolsBehave` until a broken script fits. Nothing here compares a
   contract with what the system's account says the script guarantees.
-- **Running.** There is no handler that starts real processes, so no
-  script written this way has replaced a shell script.
+- **The handler.** [RunDumpStage.lean](ScriptsInLean/RunDumpStage.lean)
+  starts the real processes, and no theorem says that it does what
+  `ToolsBehave` assumes of each command. `test-dump-stage.sh` tests it on
+  six cases with stand-in programs. The check that no staging file is
+  also a published file is written twice, once as the proposition the
+  theorem needs and once as the test the program runs, and the two are
+  not proved to agree.
 - **Loops without a bound, time limits, signals.** A script here is a
   finite tree. A loop over a list is written as a fold, as `nightly` does.
 - **Handles and the two exits of a block.** [handle-form.md](../docs/handle-form.md)

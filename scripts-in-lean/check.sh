@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-lake build
+lake build ScriptsInLean dump-stage
 
 # must_fail <file> <text the error must contain>...
 must_fail() {
@@ -41,4 +41,7 @@ if [ "$present" -ne "$listed" ]; then
   echo "FAIL: must-fail/ holds $present files and this script runs $listed" >&2
   exit 1
 fi
+# The handler that starts real processes is not covered by any theorem.
+./test-dump-stage.sh
+
 echo "all checks passed"

@@ -3,3 +3,7 @@ defaultTargets = ["ScriptsInLean"]
 
 [[lean_lib]]
 name = "ScriptsInLean"
+
+[[lean_exe]]
+name = "dump-stage"
+root = "DumpStage"
