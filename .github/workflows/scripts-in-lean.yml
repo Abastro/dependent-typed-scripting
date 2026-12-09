@@ -15,6 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # This repository uses SHA-256 object names. Left to itself the
+          # action fetches by commit name and does not find it, so name the
+          # ref.
+          ref: ${{ github.ref }}
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: scripts-in-lean
